@@ -9,9 +9,11 @@ const GB = 1073741824;
 
 function drives() {
   const out: { drive: string; usedGB: number; totalGB: number; freeGB: number }[] = [];
-  if (process.platform !== 'win32') return out;
-  for (let c = 67; c <= 90; c++) {
-    const root = `${String.fromCharCode(c)}:\\`;
+  const roots =
+    process.platform === 'win32'
+      ? Array.from({ length: 24 }, (_, i) => `${String.fromCharCode(67 + i)}:\\`)
+      : ['/', ...(fs.existsSync('/Volumes') ? fs.readdirSync('/Volumes').map((v) => `/Volumes/${v}`) : [])];
+  for (const root of roots) {
     try {
       const s = fs.statfsSync(root);
       const total = s.blocks * s.bsize, free = s.bavail * s.bsize;
@@ -70,7 +72,7 @@ export const systemTools: ToolDef[] = [
   {
     name: 'run_command',
     description:
-      'Run a PowerShell command and return its output. Powerful: use for system tasks no other tool covers (processes, network diagnostics, git, package installs).',
+      `Run a ${process.platform === 'darwin' ? 'shell (zsh)' : 'PowerShell'} command and return its output. Powerful: use for system tasks no other tool covers (processes, network diagnostics, git, package installs).`,
     parameters: obj(
       {
         command: { type: 'string' },
@@ -83,7 +85,11 @@ export const systemTools: ToolDef[] = [
     timeoutMs: 305000,
     run({ command, cwd, timeout_sec }) {
       return new Promise((resolve) => {
-        const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+        const [shellCmd, args] =
+          process.platform === 'win32'
+            ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command]]
+            : ['/bin/zsh', ['-lc', command]];
+        const p = spawn(shellCmd, args, {
           cwd: cwd ? resolvePath(cwd) : os.homedir(),
           windowsHide: true,
         });

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { obj, type ToolDef } from './registry';
+import { dataDir } from '../paths';
 
 const KNOWN: Record<string, () => string> = {
   desktop: () => app.getPath('desktop'),
@@ -30,7 +31,7 @@ export function resolvePath(p: string): string {
  */
 function assertAllowed(p: string) {
   const lower = p.toLowerCase();
-  const blocked = [app.getPath('userData'), path.join(app.getAppPath(), '.cache')].map((d) => d.toLowerCase());
+  const blocked = [app.getPath('userData'), dataDir()].map((d) => d.toLowerCase());
   if (blocked.some((d) => lower === d || lower.startsWith(d + path.sep)) || /(^|[\\/])\.env(\.|$)/i.test(path.basename(p))) {
     throw new Error("Access denied: that is JARVIS's private data (keys, biometrics, config).");
   }
@@ -102,7 +103,7 @@ export const fileTools: ToolDef[] = [
       const root = resolvePath(p);
       const q = query.toLowerCase();
       const found: string[] = [];
-      const skip = new Set(['node_modules', '.git', 'AppData', '$Recycle.Bin', 'Windows']);
+      const skip = new Set(['node_modules', '.git', 'AppData', '$Recycle.Bin', 'Windows', 'Library']);
       const queue = [root];
       const deadline = Date.now() + 20000;
       while (queue.length && found.length < max_results && Date.now() < deadline) {
@@ -119,7 +120,7 @@ export const fileTools: ToolDef[] = [
   },
   {
     name: 'reveal_in_explorer',
-    description: 'Show a file or folder in Windows File Explorer.',
+    description: 'Show a file or folder in File Explorer (Windows) / Finder (macOS).',
     parameters: obj({ path: { type: 'string' } }, ['path']),
     run({ path: p }) {
       shell.showItemInFolder(resolvePath(p));

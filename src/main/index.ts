@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, globalShortcut, ipcMain, Menu, nativeImage, protocol, screen, session, Tray } from 'electron';
+import { app, BrowserWindow, desktopCapturer, shell, clipboard, globalShortcut, ipcMain, Menu, nativeImage, protocol, screen, session, systemPreferences, Tray } from 'electron';
+import { settingsPane } from './native/mac';
 import { isWindows, w32 } from './native/win32';
 import path from 'node:path';
 import type { AppConfig, HotkeyAction } from '../shared/types';
@@ -7,12 +8,22 @@ import { sampleStats } from './stats';
 import { fileTools } from './tools/files';
 import { inputTools } from './tools/input';
 import { memoryTools } from './tools/memory';
-import { execute, manifest, register, type ToolContext } from './tools/registry';
+import { execute, manifest, obj, register, type ToolContext } from './tools/registry';
 import { captureFrame, screenTools } from './tools/screen';
 import { systemTools } from './tools/system';
 import { uiTools } from './tools/ui';
+import { contextTools } from './tools/context';
+import { webAgentTools } from './tools/web-agent';
+import { deviceTools, startDeviceWatch } from './tools/devices';
+import { fileOpsTools } from './tools/file-ops';
+import { dataDir } from './paths';
+import { connectMcp, disconnectMcp, mcpFile, mcpStatus } from './mcp';
+import { closeBrowser } from './browser';
+import { desktopSummary, recentActivity, startDesktopWatch } from './desktop-watch';
+import { addTurn, recentTurns } from './history';
+import { installCrashLogging, log, logDir, readLogs } from './logger';
 import { uia } from './native/uia';
-import { setCaptureGuard } from './vision';
+import { listModels, setCaptureGuard } from './vision';
 import fs from 'node:fs';
 import { addFaces, addVoice, faceDb, forgetPerson, listPeople, matchVoice } from './people';
 import { embedVoice, loadVoiceModel, setVoiceCacheDir } from './voiceprint';
@@ -22,6 +33,8 @@ import { webTools } from './tools/web';
 // Sandboxed origin for AI-generated interactive visuals (HTML/JS panels). Isolated from the HUD.
 protocol.registerSchemesAsPrivileged([
   { scheme: 'visual', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // Isolated origin for the offline wake-word engine (its WebAssembly glue needs eval; the HUD must not).
+  { scheme: 'wakehost', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   // Local ML model files for the HUD (face recognition), served read-only from node_modules.
   { scheme: 'models', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
@@ -35,10 +48,19 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 
 if (!app.requestSingleInstanceLock()) app.quit();
+installCrashLogging();
 
-register([...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...memoryTools]);
+register([
+  {
+    name: 'read_logs',
+    description: "Read JARVIS's own error log (failed tools with their arguments, connection errors, crashes) to diagnose problems.",
+    parameters: obj({ level: { type: 'string', enum: ['error', 'warn', 'all'], default: 'error' }, limit: { type: 'integer', default: 30, maximum: 200 }, date: { type: 'string', description: 'YYYY-MM-DD (default: last 3 days)' } }),
+    run: ({ level, limit, date }) => readLogs({ level, limit, date }),
+  },
+  ...fileOpsTools, ...deviceTools, ...webAgentTools, ...contextTools, ...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...memoryTools]);
 
 let win: BrowserWindow | null = null;
+let mcpReady: Promise<unknown> = Promise.resolve();
 let tray: Tray | null = null;
 
 const ctx: ToolContext = {
@@ -60,6 +82,7 @@ function createWindow() {
   const { bounds } = screen.getPrimaryDisplay();
   win = new BrowserWindow({
     ...bounds,
+    enableLargerThanScreen: true, // macOS: allow covering the menu-bar area too
     transparent: true,
     frame: false,
     resizable: false,
@@ -79,6 +102,11 @@ function createWindow() {
   });
   win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true);
+  if (process.platform === 'darwin') {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); // every Space, over full-screen apps
+    // macOS supports excluding a window from screen capture, so the AI sees the real desktop with no blink.
+    win.setContentProtection(true);
+  }
   win.loadFile(path.join(__dirname, '../renderer/index.html'));
   win.once('ready-to-show', () => {
     showOverlay();
@@ -103,6 +131,34 @@ function createWindow() {
 
   // Keep the overlay glued to the primary display if resolution / scaling changes.
   screen.on('display-metrics-changed', () => win?.setBounds(screen.getPrimaryDisplay().bounds));
+}
+
+// ---------- Offline wake-word model (Vosk small English, ~41 MB, downloaded once to .cache) ----------
+const VOSK_URL = 'https://ccoreilly.github.io/vosk-browser/models/vosk-model-small-en-us-0.15.tar.gz';
+const voskDir = () => path.join(dataDir(), 'models', 'vosk');
+let voskDownload: Promise<void> | null = null;
+function ensureVoskModel(onProgress: (pct: number) => void): Promise<void> {
+  const file = path.join(voskDir(), 'model.tar.gz');
+  if (fs.existsSync(file)) return Promise.resolve();
+  voskDownload ??= (async () => {
+    fs.mkdirSync(voskDir(), { recursive: true });
+    const res = await fetch(VOSK_URL);
+    if (!res.ok || !res.body) throw new Error(`Wake model download failed (${res.status})`);
+    const total = Number(res.headers.get('content-length')) || 41_000_000;
+    const tmp = file + '.part';
+    const out = fs.createWriteStream(tmp);
+    let got = 0, last = 0;
+    for await (const chunk of res.body as any) {
+      out.write(chunk);
+      got += chunk.length;
+      const pct = Math.floor((got / total) * 100);
+      if (pct - last >= 5) onProgress((last = pct));
+    }
+    await new Promise<void>((r, j) => out.end((e: any) => (e ? j(e) : r())));
+    fs.renameSync(tmp, file);
+    onProgress(100);
+  })().finally(() => (voskDownload = null));
+  return voskDownload;
 }
 
 // ---------- Click-through ----------
@@ -169,26 +225,24 @@ function attachEditContextMenu(w: BrowserWindow) {
 }
 
 /**
- * Every screenshot for the AI must show the real desktop, not JARVIS. Windows can't exclude
- * Electron's transparent overlay from capture, and Chromium can leave stale pixels when the page
- * hides itself, so the window is moved off-screen at the OS level for the capture (~60 ms blink).
+ * Precise screenshots must show the real desktop, not JARVIS. Windows can't exclude Electron's
+ * transparent overlay from capture, so the window steps off-screen just for the screen copy:
+ * move → DwmFlush (compositor drew a frame without it) → BitBlt → move back. Measured ~50 ms;
+ * pixel conversion/resize/JPEG run after the HUD is back.
  */
 function installCaptureGuard() {
-  let depth = 0;
   const SWP = 0x0001 | 0x0004 | 0x0010; // NOSIZE | NOZORDER | NOACTIVATE
-  setCaptureGuard(async (fn) => {
-    if (!win || !win.isVisible() || !isWindows || depth > 0) return fn();
-    depth++;
+  setCaptureGuard((fn) => {
+    if (!win || !win.isVisible() || !isWindows) return fn();
     const hwnd = Number(win.getNativeWindowHandle().readBigUInt64LE(0));
     const r: any = {};
     w32().GetWindowRect(hwnd, r);
     try {
       w32().SetWindowPos(hwnd, 0, -32000, -32000, 0, 0, SWP);
-      await new Promise((res) => setTimeout(res, Number(process.env.JARVIS_CAPTURE_DELAY ?? 40))); // next DWM frame
-      return await fn();
+      w32().DwmFlush(); // compositor has now presented a frame without the HUD (verified: clean shots)
+      return fn();
     } finally {
       w32().SetWindowPos(hwnd, 0, r.left, r.top, 0, 0, SWP);
-      depth--;
     }
   });
 }
@@ -239,7 +293,8 @@ function reactorIcon(size: number) {
 }
 
 function createTray() {
-  tray = new Tray(reactorIcon(32));
+  // macOS menu-bar icons are ~18 pt; Windows tray icons 32 px.
+  tray = new Tray(process.platform === 'darwin' ? reactorIcon(36).resize({ width: 18, height: 18 }) : reactorIcon(32));
   tray.setToolTip('JARVIS');
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -269,7 +324,11 @@ const hotkey = (a: HotkeyAction) => {
 
 function registerIpc() {
   ipcMain.handle('config:get', () => getConfig());
-  ipcMain.handle('config:set', (_e, patch: Partial<AppConfig>) => setConfig(patch));
+  ipcMain.handle('config:set', (_e, patch: Partial<AppConfig>) => {
+    const cfg = setConfig(patch);
+    if ('startWithWindows' in patch && app.isPackaged) app.setLoginItemSettings({ openAtLogin: cfg.startWithWindows, args: ['--autostart'] });
+    return cfg;
+  });
   ipcMain.handle('app:hotkeys', () => hotkeys);
 
   // ---- People: faces & voices (biometrics stay on this PC, encrypted) ----
@@ -287,10 +346,21 @@ function registerIpc() {
     await loadVoiceModel(voiceProgress);
     return matchVoice(await embedVoice(pcm(audio)));
   });
-  ipcMain.handle('tools:manifest', () => manifest());
+  // Connectors register their tools at startup; wait for them (capped) so the session sees them.
+  ipcMain.handle('tools:manifest', async () => {
+    await Promise.race([mcpReady, new Promise((r) => setTimeout(r, 25000))]);
+    return manifest();
+  });
+  ipcMain.handle('mcp:status', () => mcpStatus());
+  ipcMain.handle('mcp:open', () => shell.openPath(mcpFile()));
+  ipcMain.handle('mcp:reload', async () => {
+    mcpReady = connectMcp();
+    return mcpReady;
+  });
   ipcMain.handle('tools:exec', (_e, name: string, args: unknown) => execute(name, args, ctx));
   ipcMain.handle('stats:get', () => sampleStats());
-  ipcMain.handle('screen:frame', () => captureFrame(1024, 60));
+  // Continuous vision stream: never hides the HUD (no flicker); precise tools take clean shots.
+  ipcMain.handle('screen:frame', () => captureFrame(1024, 60, false));
   ipcMain.handle('visual:put', (_e, id: string, html: string) => {
     visuals.set(id, html);
     return `visual://panel/${encodeURIComponent(id)}?v=${Date.now()}`;
@@ -299,19 +369,54 @@ function registerIpc() {
   ipcMain.on('hit:lock', (_e, locked: boolean) => (hit.locked = locked));
   ipcMain.on('win:focus', () => focusOverlay());
   ipcMain.handle('clipboard:read', () => clipboard.readText());
+  ipcMain.handle('wake:model', () => ensureVoskModel((pct) => win?.webContents.send('event', { type: 'wake-model', pct })));
+  ipcMain.handle('context:boot', () => ({ history: recentTurns(14), desktop: desktopSummary(), activity: recentActivity(8), os: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux' }));
+  ipcMain.on('history:add', (_e, t) => addTurn(t));
+  ipcMain.on('log', (_e, level, src, msg, detail) => log(level, src, msg, detail));
+  ipcMain.handle('logs:open', () => shell.openPath(logDir()));
+  ipcMain.handle('models:list', (_e, apiKey?: string) => listModels(apiKey?.trim() || getConfig().apiKey));
   ipcMain.on('win:hide', () => win?.hide());
   ipcMain.on('app:quit', () => app.quit());
+  ipcMain.on('app:restart', () => {
+    app.relaunch();
+    app.exit(0);
+  });
+}
+
+/**
+ * macOS privacy permissions: microphone & camera prompt directly; Accessibility (mouse/keyboard/
+ * windows) and Screen Recording (vision) need the user to tick JARVIS in System Settings.
+ */
+async function checkMacPermissions() {
+  if (process.platform !== 'darwin') return;
+  const notice = (title: string, text: string, pane: Parameters<typeof settingsPane>[0]) => {
+    win?.webContents.send('event', { type: 'notice', title, text });
+    shell.openExternal(settingsPane(pane)).catch(() => {});
+  };
+  await systemPreferences.askForMediaAccess('microphone').catch(() => false);
+  if (!systemPreferences.isTrustedAccessibilityClient(false)) {
+    systemPreferences.isTrustedAccessibilityClient(true); // shows the system prompt
+    notice('Allow Accessibility', 'System Settings → Privacy & Security → Accessibility → turn on JARVIS (lets it click, type and manage windows). Then restart JARVIS.', 'accessibility');
+    return;
+  }
+  if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+    await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => {}); // registers JARVIS in the list
+    notice('Allow Screen Recording', 'System Settings → Privacy & Security → Screen Recording → turn on JARVIS (lets it see your screen). Then restart JARVIS.', 'screen');
+  }
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'darwin') app.dock?.hide(); // menu-bar app: the HUD + menu-bar icon are the UI
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media'));
   session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media');
 
-  const faceModels = path.join(app.getAppPath(), 'node_modules', '@vladmandic', 'face-api', 'model');
+  const faceModels = path.join(__dirname, '../models/face');
   protocol.handle('models', async (req) => {
-    const name = path.basename(decodeURIComponent(new URL(req.url).pathname)); // no traversal
+    const u = new URL(req.url);
+    const name = path.basename(decodeURIComponent(u.pathname)); // no traversal
     try {
-      const body = await fs.promises.readFile(path.join(faceModels, name));
+      const dir = u.hostname === 'vosk' ? voskDir() : faceModels;
+      const body = await fs.promises.readFile(path.join(dir, name));
       const type = name.endsWith('.json') ? 'application/json' : 'application/octet-stream';
       return new Response(body, { headers: { 'content-type': type, 'access-control-allow-origin': '*' } });
     } catch {
@@ -320,7 +425,19 @@ app.whenReady().then(() => {
   });
 
   // Big ML downloads go next to the app (drive with room), not the roaming profile.
-  setVoiceCacheDir(path.join(app.getAppPath(), '.cache', 'models'));
+  setVoiceCacheDir(path.join(dataDir(), 'models'));
+
+  protocol.handle('wakehost', async (req) => {
+    const name = path.basename(new URL(req.url).pathname);
+    if (name !== 'wake.html' && name !== 'wake-frame.js') return new Response('not found', { status: 404 });
+    const body = await fs.promises.readFile(path.join(__dirname, '../renderer', name));
+    return new Response(body, {
+      headers: {
+        'content-type': name.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript',
+        'content-security-policy': "default-src 'none'; script-src 'self' blob: 'unsafe-eval' 'wasm-unsafe-eval'; worker-src blob:; connect-src models: blob: data:",
+      },
+    });
+  });
 
   protocol.handle('visual', (req) => {
     const id = decodeURIComponent(new URL(req.url).pathname.replace(/^\//, ''));
@@ -347,6 +464,10 @@ app.whenReady().then(() => {
   createTray();
   warmAppIndex();
   setTimeout(() => uia.warm(), 1500);
+  startDesktopWatch();
+  win?.webContents.once('did-finish-load', () => setTimeout(() => checkMacPermissions(), 2500));
+  mcpReady = connectMcp();
+  setTimeout(() => startDeviceWatch(ctx), 3000);
   installCaptureGuard();
 
   if (process.env.JARVIS_SELFTEST && win) import('./selftest').then((m) => m.selfTest(win!, ctx));
@@ -355,6 +476,8 @@ app.whenReady().then(() => {
 app.on('second-instance', () => showOverlay());
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  disconnectMcp();
+  closeBrowser();
   uia.stop();
 });
 app.on('window-all-closed', () => app.quit());

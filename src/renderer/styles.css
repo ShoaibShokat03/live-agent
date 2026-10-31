@@ -356,8 +356,9 @@ body.mini #orb { cursor: zoom-in; }
 
 /* Camera preview */
 .cam-wrap { position: relative; line-height: 0; }
-.cam-video { width: 100%; height: auto; display: block; transform: scaleX(-1); filter: saturate(0.9) contrast(1.05); }
-.cam-overlay { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); pointer-events: none; }
+/* Not mirrored: matches what the AI sees, and text held up to the camera reads correctly. */
+.cam-video { width: 100%; height: auto; display: block; filter: saturate(0.9) contrast(1.05); }
+.cam-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .cam-wrap::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(255, 194, 61, 0.06) 0 1px, transparent 1px 3px); }
 .kind-custom { padding: 6px; }
 
@@ -365,3 +366,43 @@ body.mini #orb { cursor: zoom-in; }
 .fx-scan i { position: absolute; border: 1px solid color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 6%, transparent); animation: scanBox 1.6s ease-out forwards; }
 @keyframes scanBox { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
 #speaker { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Settings form */
+.settings { width: 660px; max-height: 88vh; overflow-y: auto; gap: 10px; }
+.set-row { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 10px; }
+.set-row > span { font: 700 10px var(--f-head); letter-spacing: 2px; color: var(--dim); }
+.set-field { min-width: 0; }
+.set-field input[type='text'], .set-field input[type='password'] { width: 100%; }
+.settings input[type='text'], .set-select {
+  background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); color: #fff; padding: 9px 10px; font: 13px var(--f-mono); outline: none; user-select: text;
+}
+.set-select { width: 100%; appearance: none; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--accent) 50%), linear-gradient(135deg, var(--accent) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 52%, calc(100% - 11px) 52%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 30px; }
+.set-select:focus, .settings input[type='text']:focus { border-color: var(--accent); box-shadow: var(--glow); }
+.set-select option { background: #1c0606; color: #fff1dc; }
+.set-status { min-height: 16px; font: 12px var(--f-mono); color: var(--dim); padding-left: 140px; margin-top: -4px; }
+.set-status.ok { color: var(--ok); } .set-status.bad { color: var(--danger); } .set-status.busy { color: var(--accent-2); animation: pulse 1s infinite; }
+.set-check { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--dim); cursor: pointer; }
+.set-check input { accent-color: var(--accent); width: 16px; height: 16px; }
+
+/* Task checklist */
+.task-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.task-step { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--dim); animation: slideIn 0.25s; }
+.task-step .ico { margin-top: 2px; }
+.task-step.running { color: #fff; } .task-step.running .ico { color: var(--accent); animation: pulse 1s infinite; }
+.task-step.done { color: var(--text); } .task-step.done .ico { color: var(--ok); }
+.task-step.failed .ico { color: var(--danger); } .task-step.failed { color: var(--danger); }
+.task-step.skipped { opacity: 0.5; text-decoration: line-through; }
+.task-bar { margin: 0; }
+
+/* Settings: sections, persona, connections */
+.set-section { font: 700 10px var(--f-head); letter-spacing: 3px; color: var(--accent); border-bottom: 1px solid var(--line); padding: 8px 0 4px; margin-top: 4px; }
+.set-area { width: 100%; background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); color: #fff; padding: 8px 10px; font: 13px var(--f-body); outline: none; resize: vertical; user-select: text; }
+.set-area:focus { border-color: var(--accent); box-shadow: var(--glow); }
+.conn-box { display: flex; flex-direction: column; gap: 6px; }
+.conn-list { display: flex; flex-wrap: wrap; gap: 6px; font: 12px var(--f-mono); color: var(--dim); }
+.conn { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px solid var(--line); }
+.conn b { color: var(--dim); font-weight: 400; margin-left: 4px; }
+.conn.ok .ico { color: var(--ok); } .conn.bad { border-color: var(--danger); } .conn.bad .ico { color: var(--danger); }
+.conn-actions { display: flex; gap: 6px; }

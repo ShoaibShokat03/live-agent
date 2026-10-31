@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { validateArgs } from '../../shared/schema';
+import { log } from '../logger';
 import type { JSONSchema, ToolImage, ToolManifest, ToolResult } from '../../shared/types';
 
 export interface ToolContext {
@@ -35,6 +36,11 @@ export function register(defs: ToolDef[]) {
     if (tools.has(d.name)) throw new Error(`Duplicate tool: ${d.name}`);
     tools.set(d.name, d);
   }
+}
+
+/** Remove all tools whose name starts with prefix (e.g. connectors being reloaded). */
+export function unregisterPrefix(prefix: string) {
+  for (const name of [...tools.keys()]) if (name.startsWith(prefix)) tools.delete(name);
 }
 
 export function manifest(): ToolManifest[] {
@@ -76,6 +82,7 @@ export async function execute(name: string, rawArgs: unknown, ctx: ToolContext):
     }
     return { ok: true, result: out ?? 'done', image, ms: ms() };
   } catch (e: any) {
+    log('error', `tool:${name}`, e?.message ?? String(e), { args: v.value, stack: e?.stack?.split('\n').slice(0, 4).join(' | ') });
     return { ok: false, error: e?.message ?? String(e), ms: ms() };
   } finally {
     clearTimeout(timer);

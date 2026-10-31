@@ -1,15 +1,18 @@
 import type { AppConfig } from '../shared/types';
 import { $, h, hud } from './bridge';
 import { initHitTest } from './hud/hit';
-import { hydrateIcons, iconEl } from './hud/icons';
+import { hydrateIcons } from './hud/icons';
+import { openSettings } from './hud/settings';
 import { Orb, type OrbState } from './hud/orb';
 import { markRegion, rippleAt, scanFx, subtitle, subtitleNewUserTurn, subtitleTurnEnd, toast, typingFx } from './hud/overlays';
 import { closeAllPanels, initPanels } from './hud/panels';
 import { accentColor } from './hud/theme';
-import { Mic, Player } from './live/audio';
+import { bufToB64, Mic, Player } from './live/audio';
+import { WakeWord } from './live/wake';
 import { Perception } from './live/perception';
 import { perceptionTools } from './tools/perception-tools';
-import { systemPrompt } from './live/prompt';
+import { layoutTools, restoreHudLayout } from './tools/layout-tools';
+import { persona, systemPrompt } from './live/prompt';
 import { LiveClient, type LiveState } from './live/session';
 import { Dispatcher } from './tools/dispatcher';
 import { toDeclarations } from './tools/gemini-schema';
@@ -40,10 +43,30 @@ const perception = new Perception({
   },
   onCameraChange: (on) => setFlag('btn-camera', on),
 });
-const mic = new Mic((b64, pcm, rms) => {
-  client?.sendAudio(b64);
-  perception.speech.push(pcm, rms, player.speaking);
+/** live = audio streams to Gemini. When not live but wake-on-name is on, audio stays local (Vosk). */
+let live = false;
+const wake = new WakeWord((heard, recent) => {
+  toast(`${persona(cfg).name} online`, `Heard "${heard}"`, 'success', 2);
+  setMic(true).then(() => recent.forEach((c) => client?.sendAudio(bufToB64(c.buffer as ArrayBuffer))));
 });
+const mic = new Mic((b64, pcm, rms) => {
+  if (live) {
+    client?.sendAudio(b64);
+    perception.speech.push(pcm, rms, player.speaking);
+  } else wake.feed(pcm);
+});
+
+const wakeEnabled = () => cfg?.wakeWord !== false;
+/** Start local wake listening (mic open, nothing sent anywhere). */
+async function sleepListen() {
+  if (!wakeEnabled()) return;
+  try {
+    await wake.init([persona(cfg).name, cfg.persona === 'jarvis' ? 'jarvis' : cfg.persona === 'friday' ? 'friday' : '']);
+    if (!mic.active) await mic.start();
+  } catch (e: any) {
+    hud.log('warn', 'wake', `Wake word unavailable: ${e?.message ?? e}`);
+  }
+}
 
 // ---------------- HUD state ----------------
 function setFlag(id: string, on: boolean) {
@@ -57,11 +80,13 @@ const controls: HudControls = {
   setVision: (on) => setVision(on),
   hide: () => hud.hide(),
   shutdown: () => shutdownAfterSpeech(),
+  restart: () => shutdownAfterSpeech(true),
+  sleep: () => setMic(false),
 };
 
 /** Quit once JARVIS has finished saying goodbye (max 8 s), so the reply isn't cut off. */
-function shutdownAfterSpeech() {
-  toast('Shutting down', 'Goodbye.', 'warning', 8);
+function shutdownAfterSpeech(restart = false) {
+  toast(restart ? 'Restarting' : 'Shutting down', restart ? 'Back in a moment.' : 'Goodbye.', 'warning', 8);
   const t0 = Date.now();
   let quietSince = 0;
   const tick = setInterval(() => {
@@ -69,7 +94,7 @@ function shutdownAfterSpeech() {
     quietSince = player.speaking ? 0 : quietSince || now;
     if ((now - t0 > 1500 && quietSince && now - quietSince > 700) || now - t0 > 8000) {
       clearInterval(tick);
-      hud.quit();
+      restart ? hud.restart() : hud.quit();
     }
   }, 100);
 }
@@ -79,14 +104,14 @@ function orbState(): OrbState {
   if (liveState !== 'live') return 'offline';
   if (busy) return 'thinking';
   if (player.speaking) return 'speaking';
-  if (mic.active) return 'listening';
+  if (live) return 'listening';
   return 'idle';
 }
 
 function statusText(): string {
   switch (liveState) {
     case 'live':
-      return busy ? 'EXECUTING' : player.speaking ? 'SPEAKING' : mic.active ? 'LISTENING' : 'STANDBY';
+      return busy ? 'EXECUTING' : player.speaking ? 'SPEAKING' : live ? 'LISTENING' : mic.active ? `ASLEEP · SAY "${persona(cfg).name}"` : 'STANDBY';
     case 'connecting': return 'CONNECTING';
     case 'reconnecting': return 'RE-LINKING';
     case 'error': return 'FAULT';
@@ -96,20 +121,23 @@ function statusText(): string {
 
 // ---------------- Mic / vision ----------------
 async function setMic(on: boolean) {
-  if (on === mic.active) return;
+  if (on === live) return;
   if (on) {
     try {
-      await mic.start();
+      if (!mic.active) await mic.start();
+      live = true;
       lastSpeech = Date.now();
       if (player.ctx.state === 'suspended') player.ctx.resume();
     } catch (e: any) {
       toast('Microphone unavailable', e?.message ?? String(e), 'error');
     }
   } else {
-    mic.stop();
+    live = false;
     client?.endAudio();
+    if (wakeEnabled()) sleepListen();
+    else mic.stop();
   }
-  setFlag('btn-mic', mic.active);
+  setFlag('btn-mic', live);
 }
 
 async function setVision(on: boolean) {
@@ -133,7 +161,7 @@ async function setVision(on: boolean) {
 // ---------------- Session ----------------
 async function startSession() {
   const mainTools = await hud.toolManifest();
-  const dispatcher = new Dispatcher(mainTools, [...uiTools(controls), ...perceptionTools(perception)], {
+  const dispatcher = new Dispatcher(mainTools, [...uiTools(controls), ...layoutTools(), ...perceptionTools(perception)], {
     autoApprove: () => cfg.autoApprove,
     sendImage: (b64, mime) => client?.sendImage(b64, mime),
     onBusy: (b) => (busy = b),
@@ -145,7 +173,7 @@ async function startSession() {
       apiKey: cfg.apiKey,
       model: cfg.model,
       voice: cfg.voice,
-      systemInstruction: () => systemPrompt(cfg),
+      systemInstruction: async () => systemPrompt(cfg, await hud.bootContext().catch(() => undefined)),
       declarations: toDeclarations(dispatcher.manifests),
     },
     {
@@ -153,7 +181,11 @@ async function startSession() {
         const prev = liveState;
         liveState = s;
         if (s === 'live' && prev !== 'live') toast('Link established', `${cfg.model} · ${dispatcher.manifests.length} tools armed`, 'success', 3);
-        if (s === 'error') toast('Gemini Live error', detail ?? '', 'error', 10);
+        if (s === 'error') {
+          toast('Gemini Live error', detail ?? '', 'error', 10);
+          hud.log('error', 'gemini-live', detail ?? 'session error', { model: cfg.model });
+        }
+        if (s === 'reconnecting' && detail) hud.log('warn', 'gemini-live', `reconnecting: ${detail}`);
       },
       onAudio: (b64) => {
         if (awaitingFirstAudio && userSpokeAt) {
@@ -164,15 +196,23 @@ async function startSession() {
       },
       onInterrupted: () => player.interrupt(),
       onInputText: (t) => {
+        turn.user += t;
         subtitleNewUserTurn();
         subtitle('user', t);
         lastSpeech = Date.now();
         userSpokeAt = performance.now();
         awaitingFirstAudio = true;
       },
-      onOutputText: (t) => subtitle('ai', t),
-      onTurnComplete: () => subtitleTurnEnd(),
+      onOutputText: (t) => {
+        turn.ai += t;
+        subtitle('ai', t);
+      },
+      onTurnComplete: () => {
+        subtitleTurnEnd();
+        saveTurn();
+      },
       onToolCall: async (calls) => {
+        turn.tools.push(...calls.map((c) => c.name ?? ''));
         const responses = await dispatcher.handle(calls);
         client?.sendToolResponses(responses);
       },
@@ -182,9 +222,20 @@ async function startSession() {
   await client.connect();
 }
 
+/** The current exchange, saved to conversation memory when the model finishes its turn. */
+const turn = { user: '', ai: '', tools: [] as string[] };
+function saveTurn() {
+  if (!turn.user.trim() && !turn.ai.trim() && !turn.tools.length) return;
+  // Skip turns that only answer internal system events.
+  if (!turn.user.startsWith('[SYSTEM EVENT]')) hud.addTurn({ at: Date.now(), user: turn.user.trim(), ai: turn.ai.trim(), tools: [...new Set(turn.tools)] });
+  turn.user = turn.ai = '';
+  turn.tools = [];
+}
+
 function sendTyped(text: string) {
   if (!text.trim()) return;
   if (!client?.isLive) return toast('Not connected', 'Waiting for the Gemini Live link…', 'warning');
+  turn.user += text;
   subtitleNewUserTurn();
   subtitle('user', text, false);
   userSpokeAt = performance.now();
@@ -192,65 +243,33 @@ function sendTyped(text: string) {
   client.sendText(text);
 }
 
-// ---------------- Setup (first run) ----------------
-function showSetup(): Promise<void> {
-  return new Promise((resolve) => {
-    const input = h('input', { type: 'password', placeholder: 'Paste your Gemini API key', spellcheck: 'false', autocomplete: 'off' });
-    const paste = h('button', { class: 'btn ghost', title: 'Paste from clipboard' }, iconEl('copy', 14), ' PASTE');
-    const show = h('button', { class: 'btn ghost', title: 'Show / hide key' }, iconEl('eye', 14));
-    const save = h('button', { class: 'btn approve' }, 'INITIALIZE');
-    const error = h('div', { class: 'setup-error' });
-    const card = h(
-      'div',
-      { class: 'setup', 'data-hit': true },
-      h('div', { class: 'setup-title' }, 'J.A.R.V.I.S'),
-      h('p', {}, 'Gemini Live API key required. Get one free at aistudio.google.com/apikey — it is stored locally on this PC only.'),
-      h('div', { class: 'setup-row' }, input, show, paste),
-      error,
-      save,
-    );
-    $('#modal').append(card);
+/** Top-bar name follows the persona: J.A.R.V.I.S, F.R.I.D.A.Y or the custom name. */
+function applyBranding() {
+  $('#model').textContent = cfg.model.toUpperCase();
+  const name = persona(cfg).name.toUpperCase();
+  const brand = name.length <= 9 && /^[A-Z]+$/.test(name) ? name.split('').join('.') : name;
+  const el = document.querySelector('#topbar .brand')!;
+  el.lastChild!.textContent = brand;
+  document.title = persona(cfg).name;
+}
 
-    // Keys copied from web pages often carry spaces, newlines or quotes; strip them.
-    const clean = (s: string) => s.replace(/[\s"'`]/g, '');
-    const go = async () => {
-      const key = clean(input.value);
-      input.value = key;
-      if (key.length < 30) {
-        input.classList.add('bad');
-        error.textContent = key ? 'That key looks too short. Copy the whole key from AI Studio.' : 'Paste your API key first.';
-        return;
-      }
-      cfg = await hud.setConfig({ apiKey: key });
-      card.remove();
-      resolve();
-    };
-    save.addEventListener('click', go);
-    // Bug fix: never return a value from a key handler (returning false blocks typing and paste).
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') go();
-    });
-    input.addEventListener('input', () => {
-      input.classList.remove('bad');
-      error.textContent = '';
-    });
-    paste.addEventListener('click', async () => {
-      input.value = clean(await hud.readClipboard());
-      input.dispatchEvent(new Event('input'));
-      input.focus();
-    });
-    show.addEventListener('click', () => {
-      input.type = input.type === 'password' ? 'text' : 'password';
-      input.focus();
-    });
-    setTimeout(() => input.focus(), 100);
-  });
+// ---------------- Settings ----------------
+/** Open the settings form; on save, apply the new key/model/voice and reconnect immediately. */
+async function settings(firstRun = false) {
+  const saved = await openSettings(cfg, firstRun);
+  if (!saved) return;
+  const keys: (keyof AppConfig)[] = ['apiKey', 'model', 'voice', 'userTitle', 'persona', 'assistantName', 'gender', 'personality'];
+  const reconnect = firstRun || (saved as any)._reconnect || keys.some((k) => saved[k] !== cfg[k]);
+  cfg = saved;
+  applyBranding();
+  if (!firstRun) toast('Settings saved', reconnect ? `Reconnecting with ${cfg.model}…` : 'Applied.', 'success', 3);
+  if (reconnect && !firstRun) await startSession();
 }
 
 // ---------------- Wiring ----------------
 function wireUi() {
-  $('#btn-mic').onclick = () => setMic(!mic.active);
-  $('#orb').onclick = () => (document.body.classList.contains('mini') ? controls.setMini(false) : setMic(!mic.active));
+  $('#btn-mic').onclick = () => setMic(!live);
+  $('#orb').onclick = () => (document.body.classList.contains('mini') ? controls.setMini(false) : setMic(!live));
   $('#btn-expand').onclick = () => controls.setMini(false);
   $('#btn-vision').onclick = () => setVision(!visionTimer);
   $('#btn-camera').onclick = () =>
@@ -264,6 +283,7 @@ function wireUi() {
   $('#btn-mini').onclick = () => controls.setMini(true);
   $('#btn-hide').onclick = () => hud.hide();
   $('#btn-power').onclick = () => hud.quit();
+  $('#btn-settings').onclick = () => settings();
   // The whole command bar is a click target for its input.
   $('#cmdbar').addEventListener('mousedown', (e) => {
     if (e.target !== $('#cmd')) {
@@ -283,7 +303,7 @@ function wireUi() {
   };
 
   hud.onHotkey((a) => {
-    if (a === 'toggle-mic') setMic(!mic.active);
+    if (a === 'toggle-mic') setMic(!live);
     if (a === 'toggle-vision') setVision(!visionTimer);
     if (a === 'toggle-hud') controls.setMini(false);
   });
@@ -294,6 +314,20 @@ function wireUi() {
     if (e.type === 'type') typingFx(e.text);
   });
   hud.onEvent((e) => {
+    if (e.type === 'notice') {
+      toast(e.title, e.text, 'warning', 20);
+      return;
+    }
+    if (e.type === 'device') {
+      toast('Hardware', e.text, 'info', 6);
+      client?.sendText(`[SYSTEM EVENT] ${e.text}. Mention it in one short sentence only if useful to the user.`);
+      return;
+    }
+    if (e.type === 'wake-model') {
+      $('#status').title = e.pct < 100 ? `Downloading wake-word model ${e.pct}%` : '';
+      if (e.pct === 100) toast('Wake word ready', `Say "${persona(cfg).name}" any time.`, 'success', 4);
+      return;
+    }
     if (e.type === 'voice-model') {
       $('#speaker').textContent = e.pct >= 100 ? '—' : `MODEL ${e.pct}%`;
       return;
@@ -309,10 +343,10 @@ function wireUi() {
     $('#status').textContent = statusText();
     $('#status').dataset.state = orbState();
     $('#clock').textContent = new Date().toLocaleTimeString([], { hour12: false });
-    if (mic.active && mic.level > 0.02) lastSpeech = Date.now();
-    if (mic.active && Date.now() - lastSpeech > IDLE_MIC_TIMEOUT) {
+    if (live && mic.level > 0.02) lastSpeech = Date.now();
+    if (live && Date.now() - lastSpeech > IDLE_MIC_TIMEOUT) {
       setMic(false);
-      toast('Microphone asleep', `No speech for 5 minutes. ${keys.mic || 'Click the core'} to wake.`, 'info');
+      toast('Going to sleep', wakeEnabled() ? `Say "${persona(cfg).name}" to wake me.` : `${keys.mic || 'Click the core'} to wake.`, 'info');
     }
   }, 250);
 }
@@ -348,6 +382,25 @@ async function hudDemo() {
 }
 (window as any).__hudDemo = hudDemo;
 
+/** Self-test hook: feed 16 kHz PCM (base64) to a fresh wake-word recognizer; did the name trigger it? */
+(window as any).__wakeTest = async (b64: string, name: string) => {
+  try {
+    let heard = '';
+    const w = new WakeWord((h) => (heard = h));
+    await Promise.race([w.init([name]), new Promise((_, rej) => setTimeout(() => rej(new Error('wake model load timed out')), 45000))]);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+    for (let i = 0; i < pcm.length; i += 512) w.feed(pcm.slice(i, i + 512));
+    w.feed(new Int16Array(16000)); // a second of silence to flush the final result
+    for (let i = 0; i < 40 && !heard; i++) await new Promise((r) => setTimeout(r, 100));
+    return { woke: !!heard, heard };
+  } catch (e: any) {
+    return { woke: false, error: String(e?.message ?? e) };
+  }
+};
+
 /** Self-test hook: load the face models and run detection on a blank image (expects 0 faces). */
 (window as any).__faceTest = async () => {
   try {
@@ -367,6 +420,7 @@ async function hudDemo() {
 
 async function boot() {
   hydrateIcons();
+  restoreHudLayout();
   initHitTest();
   initPanels();
   const orb = new Orb($('#orb') as HTMLCanvasElement, () => ({
@@ -378,14 +432,21 @@ async function boot() {
   wireUi();
 
   [cfg, keys] = await Promise.all([hud.getConfig(), hud.hotkeys()]);
-  $('#model').textContent = cfg.model.toUpperCase();
+  applyBranding();
   const hint = (k: string) => (k ? ` (${k})` : '');
   $('#orb').title = `Click${keys.mic ? ` or ${keys.mic}` : ''} to talk`;
   $('#btn-mic').title = `Microphone${hint(keys.mic)}`;
   $('#btn-vision').title = `Stream screen${hint(keys.vision)}`;
   $('#btn-hide').title = `Hide${hint(keys.hud)}`;
-  if (!cfg.apiKey) await showSetup();
+  if (!cfg.apiKey) await settings(true);
   await startSession();
+  sleepListen(); // listen locally for the name until the user wakes JARVIS
 }
 
-boot().catch((e) => toast('Boot failure', String(e?.message ?? e), 'error', 30));
+window.addEventListener('error', (e) => hud.log('error', 'renderer', e.message, `${e.filename}:${e.lineno}`));
+window.addEventListener('unhandledrejection', (e) => hud.log('error', 'renderer', String(e.reason?.message ?? e.reason), e.reason?.stack));
+
+boot().catch((e) => {
+  hud.log('error', 'boot', String(e?.message ?? e), e?.stack);
+  toast('Boot failure', String(e?.message ?? e), 'error', 30);
+});

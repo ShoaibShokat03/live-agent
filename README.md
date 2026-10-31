@@ -1,6 +1,15 @@
 # J.A.R.V.I.S — Gemini Live desktop agent
 
-A voice-first AI agent for Windows with a transparent sci-fi HUD. You talk to it, and it answers in real time through **Gemini Live**. It can use **43 tools**: it controls apps, windows, mouse and keyboard, sees your screen, runs commands, browses the web, and puts holographic panels, live charts and interactive visuals on your screen.
+A voice-first AI agent for **Windows and macOS** with a transparent sci-fi HUD, in the spirit of JARVIS and FRIDAY. You talk to it, and it answers in real time through **Gemini Live**. It has **80+ tools**:
+
+- Finishes multi-step tasks on its own, with a live checklist on the HUD.
+- Drives its own browser: fills forms, clicks, scrolls, navigates.
+- Manages files, windows, layouts and popups.
+- Reports devices, Wi-Fi signal and battery, and controls power.
+- Sees through the camera and remembers faces and voices.
+- Wakes when you say its name, offline.
+- Connects to outside services through MCP connectors.
+- Remembers the conversation across restarts.
 
 ## Stack (and why)
 
@@ -8,11 +17,42 @@ A voice-first AI agent for Windows with a transparent sci-fi HUD. You talk to it
 |---|---|---|
 | Runtime | **Electron 44 + TypeScript (Node 22)** | One runtime gives a transparent, always-on-top, click-through overlay plus full OS access. No Python. |
 | AI | **Gemini Live** via `@google/genai` (`gemini-3.8-live`) | Native audio-to-audio over WebSocket, with built-in VAD, barge-in, transcription, tool calling and Google Search. |
-| Native control | **koffi** (FFI to `user32.dll`) | Calls the Win32 API directly in microseconds, with no `node-gyp` build step and no PowerShell round-trips. |
+| Native control | **koffi** FFI: `user32.dll` on Windows, CoreGraphics on macOS | Calls the OS directly in microseconds, with no `node-gyp` build step. On macOS, windows, UI elements and browser tabs go through System Events and AppleScript. |
 | UI | Vanilla TS + Canvas, no framework | Small bundle and no virtual-DOM overhead. The orb and charts run at 60 fps on modest hardware. |
 | Build | esbuild | Full build in under 1 s. |
 
-## Run
+## Install (Windows)
+
+Run `JARVIS-Setup-<version>.exe` from `release/`. Pick a folder, and you get Start-menu and desktop shortcuts plus an uninstaller.
+
+- **Data:** your settings, memories and people stay in `%APPDATA%\jarvis-live`, and the uninstaller keeps them.
+- **Large downloads:** the voice and wake models (~450 MB) download on first use into `%APPDATA%\jarvis-live\cache`. Set `JARVIS_DATA_DIR` to put them on another drive.
+
+To build the installer yourself:
+
+```bash
+npm run dist
+```
+
+## Install (macOS)
+
+**From source (easiest):** double-click **`Run.command`** in Finder. On the first run it installs the dependencies (needs [Node.js 22+](https://nodejs.org)), then builds and launches JARVIS. JARVIS lives in the menu bar (reactor icon), not the Dock.
+
+- If macOS won't open the file, right-click it → **Open**, or run `chmod +x Run.command` once.
+- **Installer:** `JARVIS-<version>-arm64.dmg` (Apple Silicon) or `JARVIS-<version>-x64.dmg` (Intel). GitHub Actions builds them, or run `npm run dist:mac` on a Mac. They are ad-hoc signed, not notarized, so on first launch right-click the app → **Open**, or run `xattr -cr /Applications/JARVIS.app`.
+
+macOS asks for these permissions in System Settings → Privacy & Security. JARVIS shows a notice for any that are missing:
+
+| Permission | Needed for |
+|---|---|
+| **Accessibility** | Mouse, keyboard, window control, reading UI elements |
+| **Screen Recording** | Seeing the screen (vision, `look_at_screen`) |
+| **Microphone** / **Camera** | Talking to it / it seeing you |
+| **Automation** (asked per app) | Browser tabs, System Events, Music/Spotify, restart/shut down |
+
+After granting Accessibility or Screen Recording, quit and relaunch JARVIS. When it runs from source, the permissions are granted to `Electron`.
+
+## Run from source
 
 ```bash
 npm install
@@ -65,7 +105,7 @@ Example prompts:
 
 - **One tool contract.** Every tool is `{ name, description, parameters (JSON Schema), confirm?, timeoutMs?, run }`. The schema is converted to Gemini's format at connect time and also used to **validate and coerce** arguments before execution (for example `"42"` becomes `42`, and enum casing is fixed).
 - **One pipeline.** Lookup → validate → user approval for dangerous tools → execute with timeout → log in the HUD → compact the result (≤12k chars) → `sendToolResponse`. All calls in a batch run **in parallel**.
-- **Vision.** Screenshots use fast GDI capture (~150 ms). Windows can't exclude a transparent Electron overlay from capture, so the HUD steps off-screen for each capture (a blink of under 0.1 s). That way the AI always sees your real desktop, never JARVIS's own widgets.
+- **Vision.** Precise screenshots (`look_at_screen`, `scan_ui`, `locate_on_screen`) use fast GDI capture. Windows can't exclude a transparent Electron overlay from capture, so the HUD steps off-screen only for the instant of the screen copy (~50 ms, measured). That way the AI sees your real desktop. The continuous VISION stream never hides the HUD, so there's no flicker.
 - **Precise clicking, in three tiers.**
   1. `scan_ui` reads every control through native Windows UI Automation (COM, compiled once in a persistent host) and sends a numbered screenshot. `click_element` / `set_element_text` then act by number, pixel-exact.
   2. `locate_on_screen` asks `gemini-3.8-flash` to find the target's bounding box on a full-resolution screenshot. Use it for web pages and custom UIs.
@@ -80,6 +120,7 @@ Example prompts:
 
 **OS (main process):** `open_app` (Start-menu index, Store apps included), `open_url`, `list_windows`, `window_control` (focus/min/max/restore/close/move), `close_app`, `mouse_move`, `mouse_click`, `mouse_drag`, `mouse_scroll`, `type_text` (Unicode), `press_keys`, `media_control`, `look_at_screen`, `get_system_info`, `get_datetime`, `clipboard_read/write`, `run_command`⚠, `list_directory`, `read_file`, `write_file`⚠, `search_files`, `reveal_in_explorer`, `web_fetch`, `set_timer`, `list_timers`, `cancel_timer`, `remember`, `recall`, `forget`.
 **HUD (renderer):** `show_panel`, `show_chart`, `show_stats`, `show_visual` (sandboxed HTML/JS), `show_system_monitor`, `update_panel`, `move_panel`, `close_panel`, `list_panels`, `notify`, `mark_screen`, `point_at`, `hud_control`.
+**Context & browser:** `get_desktop_context` (every app with window counts, browser windows with tabs and URLs, taskbar, top processes, CPU/RAM), `browser_control` (list/switch/close/new tab, navigate, back/forward/reload, new/close window), `list_processes`.
 **Precision UI:** `scan_ui`, `click_element`, `set_element_text`, `locate_on_screen`, `wait`.
 **Senses:** `camera_control`, `identify_people`, `enroll_face`, `enroll_voice`, `who_is_speaking`, `list_people`, `forget_person`⚠.
 **Built in:** Google Search.
@@ -106,7 +147,7 @@ The tool is registered, validated, logged and exposed to Gemini automatically.
 
 - **Voice recognition model:** ~400 MB, downloaded once on first voice enrollment into `.cache/models` next to the app (not your C: profile).
 - **RAM:** the voice model uses about 0.5 GB while loaded. It only loads after you enroll a voice.
-- **Data:** your settings, memories and the face/voice database live in `%APPDATA%jarvis-live`. JARVIS needs some free space on C: to save them.
+- **Data:** your settings, memories and the face/voice database live in `%APPDATA%\jarvis-live` (Windows) or `~/Library/Application Support/jarvis-live` (macOS). JARVIS needs some free disk space to save them.
 
 ## Security
 
@@ -118,6 +159,7 @@ The tool is registered, validated, logged and exposed to Gemini automatically.
 
 ## Limits
 
-- Native control (mouse, keyboard, windows) is Windows-only. The rest is cross-platform.
+- Windows and macOS are supported; Linux is not. On macOS, reading and pressing UI elements depends on each app's Accessibility support, so it is less complete than Windows UI Automation.
+- CI builds and smoke-tests the Mac version on a GitHub macOS runner. That runner can't grant Accessibility or Screen Recording, so mouse, vision and window control on a Mac are only exercised on a real machine.
 - Only the primary monitor is supported for clicks and vision.
 - The model ID comes from Google's current Live docs. To change it, set `GEMINI_MODEL` in `.env`.

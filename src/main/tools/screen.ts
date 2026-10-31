@@ -2,8 +2,8 @@ import { captureScreen } from '../vision';
 import { obj, type ToolDef } from './registry';
 
 /** Grab the primary display as JPEG for the model (HUD excluded — see native/capture.ts). */
-export async function captureFrame(maxWidth = 1280, quality = 70) {
-  const f = await captureScreen(maxWidth);
+export async function captureFrame(maxWidth = 1280, quality = 70, clean = true) {
+  const f = await captureScreen(maxWidth, clean);
   return { data: f.image.toJPEG(quality).toString('base64'), mimeType: 'image/jpeg', width: f.width, height: f.height };
 }
 

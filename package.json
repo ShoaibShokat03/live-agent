@@ -9,18 +9,120 @@
     "typecheck": "tsc --noEmit -p .",
     "start": "node build.mjs && electron .",
     "dev": "node build.mjs --watch",
-    "selftest": "node build.mjs && node scripts/selftest.mjs"
+    "selftest": "node build.mjs && node scripts/selftest.mjs",
+    "dist": "node build.mjs && electron-builder --win nsis --x64",
+    "icon": "node scripts/make-icon.mjs",
+    "dist:win": "node build.mjs && electron-builder --win nsis --x64",
+    "dist:mac": "node build.mjs && electron-builder --mac dmg zip --arm64 --x64",
+    "smoketest": "node build.mjs && node scripts/selftest.mjs"
   },
   "dependencies": {
-    "@google/genai": "^2.28.0",
     "@huggingface/transformers": "^4.3.1",
-    "@vladmandic/face-api": "^1.7.15",
-    "koffi": "^3.3.3"
+    "@modelcontextprotocol/sdk": "^1.32.1",
+    "koffi": "^3.3.3",
+    "playwright-core": "^1.64.1"
   },
   "devDependencies": {
+    "@google/genai": "^2.28.0",
     "@types/node": "^22.10.0",
+    "@vladmandic/face-api": "^1.7.15",
     "electron": "^44.7.0",
+    "electron-builder": "^26.15.3",
     "esbuild": "^0.25.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "vosk-browser": "^0.0.8"
+  },
+  "productName": "JARVIS",
+  "author": "Shoaib Shokat",
+  "build": {
+    "appId": "com.shoaibshokat.jarvis",
+    "productName": "JARVIS",
+    "copyright": "Copyright © 2026 Shoaib Shokat",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.map",
+      "!dist/test-*.cjs",
+      "package.json",
+      "!node_modules/onnxruntime-web/**",
+      "!node_modules/**/{README,CHANGELOG,HISTORY}*.md",
+      "!node_modules/**/*.{d.ts,map,ts.map}",
+      "!node_modules/koffi/{src,doc,vendor}/**"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/@koromix/**",
+      "node_modules/onnxruntime-node/**",
+      "node_modules/sharp/**",
+      "node_modules/@img/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "executableName": "JARVIS",
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
+        "!node_modules/onnxruntime-node/bin/napi-v*/linux/**",
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/arm64/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "JARVIS",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "JARVIS-Setup-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSMicrophoneUsageDescription": "JARVIS listens to your voice commands and, when asleep, only for its own name (processed on this Mac).",
+        "NSCameraUsageDescription": "JARVIS can see through the camera when you ask, and recognise people you introduce (processed on this Mac).",
+        "NSAppleEventsUsageDescription": "JARVIS controls apps you ask it to (browser tabs, windows, System Events)."
+      },
+      "files": [
+        "!node_modules/onnxruntime-node/bin/napi-v*/win32/**",
+        "!node_modules/onnxruntime-node/bin/napi-v*/linux/**"
+      ]
+    },
+    "dmg": {
+      "artifactName": "JARVIS-${version}-${arch}.${ext}",
+      "title": "JARVIS ${version}"
+    }
   }
 }

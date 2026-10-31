@@ -72,7 +72,7 @@ namespace NUia {
 
   /// Native UI Automation (COM) — sees far more than the legacy managed System.Windows.Automation.
   public static class Engine {
-    const int P_RECT = 30001, P_TYPE = 30003, P_NAME = 30005, P_FOCUS = 30008, P_ENABLED = 30010, P_OFF = 30022;
+    const int P_RECT = 30001, P_TYPE = 30003, P_NAME = 30005, P_FOCUS = 30008, P_ENABLED = 30010, P_OFF = 30022, P_VALUE = 30045, P_SELECTED = 30079;
     static IUIAutomation A;
     static List<IUIAutomationElement> Last = new List<IUIAutomationElement>();
     static readonly Dictionary<int, string> Types = new Dictionary<int, string> {
@@ -102,7 +102,7 @@ namespace NUia {
       var a = Get();
       var root = a.ElementFromHandle(new IntPtr(hwnd));
       var cr = a.CreateCacheRequest();
-      foreach (var p in new[] { P_RECT, P_TYPE, P_NAME, P_FOCUS, P_ENABLED, P_OFF }) cr.AddProperty(p);
+      foreach (var p in new[] { P_RECT, P_TYPE, P_NAME, P_FOCUS, P_ENABLED, P_OFF, P_VALUE, P_SELECTED }) cr.AddProperty(p);
       cr.put_TreeScope(1);
       var arr = root.FindAllBuildCache(4, a.get_ControlViewCondition(), cr);
       var rootRect = Rect(root.GetCurrentPropertyValue(P_RECT));
@@ -128,7 +128,17 @@ namespace NUia {
         Esc(sb, name);
         sb.Append(",\"x\":").Append((int)r[0]).Append(",\"y\":").Append((int)r[1]).Append(",\"w\":").Append((int)r[2]).Append(",\"h\":").Append((int)r[3]);
         sb.Append(",\"en\":").Append(Convert.ToBoolean(e.GetCachedPropertyValue(P_ENABLED)) ? "true" : "false");
-        sb.Append(",\"f\":").Append(Convert.ToBoolean(e.GetCachedPropertyValue(P_FOCUS)) ? "true" : "false").Append('}');
+        sb.Append(",\"f\":").Append(Convert.ToBoolean(e.GetCachedPropertyValue(P_FOCUS)) ? "true" : "false");
+        if (type == "TabItem" || type == "ListItem" || type == "TreeItem") {
+          object selv = e.GetCachedPropertyValue(P_SELECTED);
+          if (selv is bool && (bool)selv) sb.Append(",\"s\":true");
+        }
+        if (type == "Edit" || type == "ComboBox") {
+          string val = Convert.ToString(e.GetCachedPropertyValue(P_VALUE)) ?? "";
+          if (val.Length > 300) val = val.Substring(0, 300);
+          if (val.Length > 0) { sb.Append(",\"v\":"); Esc(sb, val); }
+        }
+        sb.Append('}');
       }
       return sb.Append("],\"total\":").Append(n).Append('}').ToString();
     }
@@ -191,6 +201,10 @@ export interface UiaElement {
   x: number; y: number; w: number; h: number; // physical screen pixels
   en: boolean;
   f: boolean;
+  /** Selected (tabs, list/tree items). */
+  s?: boolean;
+  /** Current value (edit boxes: e.g. a browser's address bar URL). */
+  v?: string;
 }
 
 class UiaHost {

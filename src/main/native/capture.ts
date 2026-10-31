@@ -29,30 +29,51 @@ function bind() {
 
 const SRCCOPY = 0x00cc0020; // deliberately NOT | CAPTUREBLT (0x40000000)
 
-/** Capture a physical-pixel rectangle of the screen (HUD excluded) as a NativeImage. */
-export function gdiCapture(x: number, y: number, w: number, h: number): NativeImage {
+/**
+ * Two-phase capture so the expensive part happens AFTER the HUD is back on screen:
+ * gdiGrab() does only the BitBlt (a few ms, GPU-side copy); the returned read() converts pixels.
+ */
+export function gdiGrab(x: number, y: number, w: number, h: number): () => NativeImage {
   if (process.platform !== 'win32') throw new Error('GDI capture is Windows-only');
   g ??= bind();
-  const screenDC = g.GetDC(0);
-  const memDC = g.CreateCompatibleDC(screenDC);
-  const bmp = g.CreateCompatibleBitmap(screenDC, w, h);
-  const old = g.SelectObject(memDC, bmp);
-  try {
-    if (!g.BitBlt(memDC, 0, 0, w, h, screenDC, x, y, SRCCOPY)) throw new Error('BitBlt failed');
-    const bmi = Buffer.alloc(44);
-    bmi.writeUInt32LE(40, 0); // biSize
-    bmi.writeInt32LE(w, 4);
-    bmi.writeInt32LE(-h, 8); // top-down rows
-    bmi.writeUInt16LE(1, 12); // planes
-    bmi.writeUInt16LE(32, 14); // BGRA
-    const px = Buffer.alloc(w * h * 4);
-    if (!g.GetDIBits(memDC, bmp, 0, h, px, bmi, 0)) throw new Error('GetDIBits failed');
-    for (let i = 3; i < px.length; i += 4) px[i] = 255; // GDI leaves alpha at 0
-    return nativeImage.createFromBitmap(px, { width: w, height: h });
-  } finally {
-    g.SelectObject(memDC, old);
-    g.DeleteObject(bmp);
-    g.DeleteDC(memDC);
-    g.ReleaseDC(0, screenDC);
+  const api = g;
+  const screenDC = api.GetDC(0);
+  const memDC = api.CreateCompatibleDC(screenDC);
+  const bmp = api.CreateCompatibleBitmap(screenDC, w, h);
+  const old = api.SelectObject(memDC, bmp);
+  const cleanup = () => {
+    api.SelectObject(memDC, old);
+    api.DeleteObject(bmp);
+    api.DeleteDC(memDC);
+    api.ReleaseDC(0, screenDC);
+  };
+  if (!api.BitBlt(memDC, 0, 0, w, h, screenDC, x, y, SRCCOPY)) {
+    cleanup();
+    throw new Error('BitBlt failed');
   }
+  return () => {
+    try {
+      return readBitmap(api, memDC, bmp, w, h);
+    } finally {
+      cleanup();
+    }
+  };
+}
+
+/** Capture a physical-pixel rectangle of the screen as a NativeImage. */
+export function gdiCapture(x: number, y: number, w: number, h: number): NativeImage {
+  return gdiGrab(x, y, w, h)();
+}
+
+function readBitmap(api: ReturnType<typeof bind>, memDC: number, bmp: number, w: number, h: number): NativeImage {
+  const bmi = Buffer.alloc(44);
+  bmi.writeUInt32LE(40, 0); // biSize
+  bmi.writeInt32LE(w, 4);
+  bmi.writeInt32LE(-h, 8); // top-down rows
+  bmi.writeUInt16LE(1, 12); // planes
+  bmi.writeUInt16LE(32, 14); // BGRA
+  const px = Buffer.alloc(w * h * 4);
+  if (!api.GetDIBits(memDC, bmp, 0, h, px, bmi, 0)) throw new Error('GetDIBits failed');
+  for (let i = 3; i < px.length; i += 4) px[i] = 255; // GDI leaves alpha at 0
+  return nativeImage.createFromBitmap(px, { width: w, height: h });
 }

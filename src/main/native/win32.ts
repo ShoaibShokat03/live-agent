@@ -3,8 +3,18 @@
  * Calls take microseconds, far faster than shelling out to PowerShell.
  */
 import koffi from 'koffi';
+import * as mac from './mac';
 
 export const isWindows = process.platform === 'win32';
+
+/** Internal shortcuts are written Windows-style ("ctrl+v"); on macOS the primary modifier is ⌘. */
+const macCombo = (combo: string) => combo.replace(/\b(ctrl|control)\b/gi, 'cmd');
+
+/** Press a chord exactly as given (no ctrl→cmd translation) — for keys the AI chose itself. */
+export async function rawChord(combo: string) {
+  if (mac.isMac) return mac.chord(combo);
+  return chord(combo);
+}
 
 function bind() {
   const user32 = koffi.load('user32.dll');
@@ -42,9 +52,13 @@ function bind() {
     MoveWindow: user32.func('bool __stdcall MoveWindow(intptr_t hwnd, int x, int y, int w, int h, bool repaint)'),
     PostMessageW: user32.func('bool __stdcall PostMessageW(intptr_t hwnd, uint32_t msg, uintptr_t w, intptr_t l)'),
     GetWindowLongW: user32.func('int32_t __stdcall GetWindowLongW(intptr_t hwnd, int index)'),
+    GetClassNameW: user32.func('int __stdcall GetClassNameW(intptr_t hwnd, void *buf, int max)'),
+    GetWindow: user32.func('intptr_t __stdcall GetWindow(intptr_t hwnd, uint32_t cmd)'),
     OpenProcess: kernel32.func('intptr_t __stdcall OpenProcess(uint32_t access, bool inherit, uint32_t pid)'),
     QueryFullProcessImageNameW: kernel32.func('bool __stdcall QueryFullProcessImageNameW(intptr_t h, uint32_t flags, void *buf, _Inout_ uint32_t *size)'),
     CloseHandle: kernel32.func('bool __stdcall CloseHandle(intptr_t h)'),
+    /** Blocks until the desktop compositor presents its next frame. */
+    DwmFlush: dwmapi.func('int32_t __stdcall DwmFlush()'),
     DwmGetWindowAttribute: dwmapi.func('int32_t __stdcall DwmGetWindowAttribute(intptr_t hwnd, uint32_t attr, _Out_ uint32_t *val, uint32_t size)'),
   };
 }
@@ -66,13 +80,17 @@ const MOUSE = {
 
 export type Button = keyof typeof MOUSE;
 
+// Input functions dispatch to the macOS CoreGraphics implementation on a Mac (mac.ts),
+// so every tool built on them works unchanged on both platforms.
 export function cursorPos(): { x: number; y: number } {
+  if (mac.isMac) return mac.cursorPos();
   const p: any = {};
   w32().GetCursorPos(p);
   return { x: p.x, y: p.y };
 }
 
 export function setCursor(x: number, y: number) {
+  if (mac.isMac) return mac.setCursor(x, y);
   w32().SetCursorPos(Math.round(x), Math.round(y));
 }
 
@@ -89,20 +107,26 @@ export async function glide(x: number, y: number, ms = 120) {
 }
 
 export function mouseDown(b: Button = 'left') {
+  if (mac.isMac) return mac.mouseDown(b);
   w32().mouse_event(MOUSE[b][0], 0, 0, 0, 0);
 }
 export function mouseUp(b: Button = 'left') {
+  if (mac.isMac) return mac.mouseUp(b);
   w32().mouse_event(MOUSE[b][1], 0, 0, 0, 0);
 }
 export async function click(b: Button = 'left', count = 1) {
   for (let i = 0; i < count; i++) {
-    mouseDown(b);
+    // macOS needs the click count on each event to recognise a double-click.
+    if (mac.isMac) mac.mouseDown(b, i + 1);
+    else mouseDown(b);
     await sleep(15);
-    mouseUp(b);
+    if (mac.isMac) mac.mouseUp(b, i + 1);
+    else mouseUp(b);
     if (i < count - 1) await sleep(40);
   }
 }
 export function wheel(notches: number, horizontal = false) {
+  if (mac.isMac) return mac.wheel(notches, horizontal);
   w32().mouse_event(horizontal ? 0x1000 : 0x0800, 0, 0, Math.round(notches * 120), 0);
 }
 
@@ -124,6 +148,10 @@ for (let i = 1; i <= 24; i++) VK[`f${i}`] = 0x6f + i;
 const EXTENDED = new Set([0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2d, 0x2e, 0x5b, 0x5d]);
 
 export function vk(key: string): number {
+  if (mac.isMac) {
+    mac.validKey(key);
+    return 0;
+  }
   const k = key.trim().toLowerCase();
   const code = VK[k];
   if (code === undefined) throw new Error(`Unknown key "${key}"`);
@@ -139,6 +167,7 @@ export function keyUp(code: number) {
 
 /** Press a chord like "ctrl+shift+esc" or "win+d". */
 export async function chord(combo: string) {
+  if (mac.isMac) return mac.chord(macCombo(combo));
   const codes = combo.split('+').map((k) => k.trim()).filter(Boolean).map(vk);
   for (const c of codes) keyDown(c);
   await sleep(20);
@@ -155,6 +184,12 @@ export interface WinInfo {
   minimized: boolean;
   maximized: boolean;
   focused: boolean;
+  /** Window class (e.g. "#32770" = standard dialog box). */
+  cls: string;
+  /** Owner window: set for dialogs/popups that belong to another window. */
+  owner: number;
+  /** A dialog / popup (message box, Save As, error, confirmation…). */
+  dialog: boolean;
 }
 
 function processName(pid: number): string {
@@ -200,6 +235,7 @@ export function listWindows(): WinInfo[] {
       minimized: a.IsIconic(hwnd),
       maximized: a.IsZoomed(hwnd),
       focused: hwnd === fg,
+      ...classify(a, hwnd),
     });
     return true;
   }, koffi.pointer(a.EnumWindowsProc));
@@ -221,3 +257,11 @@ export function focusWindow(hwnd: number) {
 }
 
 export const SW = { minimize: 6, maximize: 3, restore: 9 } as const;
+
+function classify(a: ReturnType<typeof w32>, hwnd: number) {
+  const buf = Buffer.alloc(512);
+  const n = a.GetClassNameW(hwnd, buf, 256);
+  const cls = buf.toString('utf16le', 0, n * 2);
+  const owner = Number(a.GetWindow(hwnd, 4)); // GW_OWNER
+  return { cls, owner, dialog: cls === '#32770' || owner !== 0 };
+}

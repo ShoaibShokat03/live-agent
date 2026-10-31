@@ -1,6 +1,7 @@
 import { clipboard } from 'electron';
 import { toPhysical } from '../coords';
-import { chord, click, glide, keyDown, keyUp, mouseDown, mouseUp, sleep, vk, wheel, type Button } from '../native/win32';
+import { chord, click, glide, keyDown, keyUp, mouseDown, mouseUp, rawChord, sleep, vk, wheel, type Button } from '../native/win32';
+import { isMac, osa } from '../native/mac';
 import { obj, type ToolContext, type ToolDef } from './registry';
 import { ensureAppForeground } from './windows';
 
@@ -108,7 +109,7 @@ export const inputTools: ToolDef[] = [
   {
     name: 'press_keys',
     description:
-      'Press a key or key combination, e.g. "enter", "ctrl+c", "alt+tab", "win+d", "ctrl+shift+esc", "f5". Use sequence for several presses in order.',
+      'Press a key or key combination, e.g. "enter", "ctrl+c", "alt+tab", "win+d", "ctrl+shift+esc", "f5" (on macOS use cmd: "cmd+c", "cmd+tab", "cmd+space"). Use sequence for several presses in order.',
     parameters: obj({
       keys: { type: 'string', description: 'Single combo, keys joined by +' },
       sequence: { type: 'array', items: { type: 'string' }, description: 'Several combos pressed in order' },
@@ -120,7 +121,7 @@ export const inputTools: ToolDef[] = [
       combos.forEach((c) => c.split('+').forEach((k) => vk(k))); // validate before pressing anything
       await ensureAppForeground();
       for (let r = 0; r < repeat; r++) for (const c of combos) {
-        await chord(c);
+        await rawChord(c); // exactly what the AI asked for (no ctrl→cmd translation on macOS)
         await sleep(30);
       }
       return { pressed: combos, repeat };
@@ -137,6 +138,21 @@ export const inputTools: ToolDef[] = [
       ['action'],
     ),
     async run({ action, steps }) {
+      if (isMac) {
+        // macOS: volume via AppleScript; playback goes to Music/Spotify, whichever is running.
+        const vol: Record<string, string> = {
+          volume_up: `set volume output volume ((output volume of (get volume settings)) + ${steps * 2})`,
+          volume_down: `set volume output volume ((output volume of (get volume settings)) - ${steps * 2})`,
+          mute: 'set volume output muted (not (output muted of (get volume settings)))',
+        };
+        const verb: Record<string, string> = { play_pause: 'playpause', next: 'next track', previous: 'previous track', stop: 'pause' };
+        if (vol[action]) await osa(vol[action]);
+        else
+          await osa(
+            `repeat with appName in {"Spotify", "Music"}\n if application appName is running then\n tell application appName to ${verb[action]}\n return appName\n end if\n end repeat`,
+          );
+        return { action };
+      }
       const map: Record<string, string> = {
         play_pause: 'mediaplaypause', next: 'medianext', previous: 'mediaprev', stop: 'mediastop',
         volume_up: 'volumeup', volume_down: 'volumedown', mute: 'volumemute',

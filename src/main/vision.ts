@@ -1,25 +1,32 @@
 import { GoogleGenAI, MediaResolution, ThinkingLevel, Type } from '@google/genai';
 import { desktopCapturer, screen, type NativeImage } from 'electron';
+import type { ModelInfo, ModelList } from '../shared/types';
 import { getConfig } from './config';
-import { gdiCapture } from './native/capture';
+import { gdiGrab } from './native/capture';
 
 /**
  * Hides the HUD for the duration of a capture. Windows can't exclude Electron's transparent
  * (DirectComposition) overlay from screen capture, so the HUD renders one invisible frame instead.
  */
-type Guard = <T>(fn: () => Promise<T>) => Promise<T>;
+type Guard = <T>(fn: () => T) => T;
 let guard: Guard = (fn) => fn();
 export const setCaptureGuard = (g: Guard) => (guard = g);
+/** Duration the HUD was hidden for the latest clean capture (ms). */
+export let lastHideMs = 0;
 
 /**
  * Primary display as a NativeImage at (up to) native resolution, plus its physical geometry,
  * with the JARVIS HUD hidden so the model sees only the real desktop.
  */
-export function captureScreen(maxWidth = 1920) {
-  return guard(() => rawCapture(maxWidth));
+export function captureScreen(maxWidth = 1920, clean = true) {
+  return rawCapture(maxWidth, clean);
 }
 
-async function rawCapture(maxWidth: number) {
+/**
+ * clean=true hides the HUD for the instant of the screen copy (precise tools: scan_ui, locate,
+ * look_at_screen). clean=false (continuous vision stream) never touches the HUD: no flicker.
+ */
+async function rawCapture(maxWidth: number, clean: boolean) {
   const d = screen.getPrimaryDisplay();
   const physW = Math.round(d.size.width * d.scaleFactor);
   const physH = Math.round(d.size.height * d.scaleFactor);
@@ -28,13 +35,22 @@ async function rawCapture(maxWidth: number) {
   const origin = process.platform === 'win32' ? screen.dipToScreenPoint({ x: d.bounds.x, y: d.bounds.y }) : { x: d.bounds.x, y: d.bounds.y };
   let image: NativeImage;
   if (process.platform === 'win32') {
-    image = gdiCapture(origin.x, origin.y, physW, physH);
+    const grab = () => gdiGrab(origin.x, origin.y, physW, physH);
+    const t0 = performance.now();
+    const read = clean ? guard(grab) : grab(); // only the BitBlt happens while the HUD is hidden
+    if (clean) lastHideMs = Math.round(performance.now() - t0);
+    image = read();
     if (width !== physW) image = image.resize({ width, height, quality: 'good' });
   } else {
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
     const src = sources.find((s) => s.display_id === String(d.id)) ?? sources[0];
     if (!src) throw new Error('No screen source available');
     image = src.thumbnail;
+  }
+  if (process.platform !== 'win32') {
+    // macOS/Linux: element boxes and the mouse use points (DIP), not pixels — report the geometry
+    // in points so annotations and clicks line up on Retina screens.
+    return { image, width, height, physW: d.size.width, physH: d.size.height, origin, scale: width / d.size.width };
   }
   return { image, width, height, physW, physH, origin, scale: width / physW };
 }
@@ -51,7 +67,7 @@ function ai() {
   return client;
 }
 
-export const visionModel = () => process.env.GEMINI_VISION_MODEL || 'gemini-3.8-flash';
+export const visionModel = () => getConfig().visionModel;
 
 export interface Located {
   found: boolean;
@@ -103,4 +119,25 @@ export async function locate(description: string, jpegBase64?: string): Promise<
     center: { x: Math.round(xmin + box.width / 2), y: Math.round(ymin + box.height / 2) },
     label: out.label,
   };
+}
+
+/**
+ * Models this API key can use, split by capability: Live (real-time voice, `bidiGenerateContent`)
+ * and standard multimodal models (`generateContent`) for the screen locator. Also validates the key.
+ */
+export async function listModels(apiKey: string): Promise<ModelList> {
+  if (!apiKey) throw new Error('Enter an API key first');
+  const pager = await new GoogleGenAI({ apiKey }).models.list({ config: { pageSize: 200 } });
+  const live: ModelInfo[] = [];
+  const vision: ModelInfo[] = [];
+  for await (const m of pager) {
+    const id = (m.name ?? '').replace(/^models\//, '');
+    if (!id.startsWith('gemini')) continue;
+    const info = { id, name: m.displayName || id };
+    const actions = m.supportedActions ?? [];
+    if (actions.includes('bidiGenerateContent')) live.push(info);
+    else if (actions.includes('generateContent') && !/embedding|tts|image-generation|aqa/i.test(id)) vision.push(info);
+  }
+  const byNewest = (a: ModelInfo, b: ModelInfo) => b.id.localeCompare(a.id, undefined, { numeric: true });
+  return { live: live.sort(byNewest), vision: vision.sort(byNewest) };
 }

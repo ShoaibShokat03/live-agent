@@ -100,6 +100,7 @@ export class Dispatcher {
       ]).finally(() => clearTimeout(timer));
       return { ok: true, result: result ?? 'done', ms: Math.round(performance.now() - t0) };
     } catch (e: any) {
+      hud.log('error', `tool:${name}`, e?.message ?? String(e), { args: v.value });
       return { ok: false, error: e?.message ?? String(e), ms: Math.round(performance.now() - t0) };
     }
   }

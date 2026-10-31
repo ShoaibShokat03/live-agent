@@ -42,7 +42,7 @@ function save(list: Person[]) {
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     fs.writeFileSync(file(), data, 'utf8');
   } catch (e: any) {
-    if (e?.code === 'ENOSPC') throw new Error('Drive C: is full, so JARVIS cannot save. Free up some space and try again.');
+    if (e?.code === 'ENOSPC') throw new Error('The disk is full, so JARVIS cannot save. Free up some space and try again.');
     throw e;
   }
 }

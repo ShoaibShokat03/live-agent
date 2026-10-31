@@ -27,7 +27,7 @@ export interface LiveOptions {
   apiKey: string;
   model: string;
   voice: string;
-  systemInstruction: () => string;
+  systemInstruction: () => string | Promise<string>;
   declarations: FunctionDeclaration[];
 }
 
@@ -36,10 +36,10 @@ const FATAL_CODES = new Set([1007, 1008]);
 
 /** Account/config problems: retrying can't fix these, so stop and tell the user what to do. */
 export function explainFatal(text: string): string | null {
-  if (/credit|prepay|billing/i.test(text)) return 'Your Gemini API credits are used up. Top up in AI Studio (aistudio.google.com → Billing), then restart JARVIS.';
+  if (/credit|prepay|billing/i.test(text)) return 'Your Gemini API credits are used up. Top up in AI Studio (aistudio.google.com → Billing), then press Save & Reconnect in Settings (gear icon).';
   if (/quota|RESOURCE_EXHAUSTED|rate limit/i.test(text)) return 'Gemini quota exceeded. Wait a minute or raise your limits in AI Studio.';
-  if (/API key not valid|API_KEY_INVALID|PERMISSION_DENIED|unauthori[sz]ed|invalid authentication/i.test(text)) return 'The Gemini API key was rejected. Paste a valid key (AI Studio → Get API key).';
-  if (/not found for API version|is not supported for|models\/.+ is not found/i.test(text)) return 'The configured Gemini model is not available to this key. Change GEMINI_MODEL in .env.';
+  if (/API key not valid|API_KEY_INVALID|PERMISSION_DENIED|unauthori[sz]ed|invalid authentication/i.test(text)) return 'The Gemini API key was rejected. Open Settings (gear icon) and paste a valid key.';
+  if (/not found for API version|is not supported for|models\/.+ is not found/i.test(text)) return 'The configured Gemini model is not available to this key. Pick another Live model in Settings (gear icon).';
   return null;
 }
 
@@ -75,7 +75,7 @@ export class LiveClient {
         config: {
           responseModalities: [Modality.AUDIO],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } },
-          systemInstruction: systemInstruction(),
+          systemInstruction: await systemInstruction(),
           tools: [{ functionDeclarations: declarations }, { googleSearch: {} }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},

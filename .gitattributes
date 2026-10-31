@@ -1,0 +1,4 @@
+# Shell scripts must keep Unix line endings (they run on macOS/Linux).
+*.command text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf

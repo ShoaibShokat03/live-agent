@@ -1,39 +1,48 @@
 import { toNormalized, toPhysical } from '../coords';
 import { annotate, type Mark } from '../marks';
-import { chord, click, glide, isWindows, sleep, w32, type Button } from '../native/win32';
-import { actOn, scanWindow, type UiaElement } from '../native/uia';
+import { chord, glide, click, isWindows, sleep, w32, type Button } from '../native/win32';
+import { isMac } from '../native/mac';
+import { liveRect, pressElement, scanElements, setElementText, type Element } from '../native/elements';
 import { captureScreen, locate } from '../vision';
 import { appWindows, ensureAppForeground, findWindows } from './windows';
 import { obj, type ToolContext, type ToolDef } from './registry';
-import { clipboard } from 'electron';
 import type { JSONSchema } from '../../shared/types';
 
-// ---------- last scan (ids the model sees → live UIA elements) ----------
-interface Scanned { id: number; el: UiaElement; window: string }
+// ---------- last scan (ids the model sees → live elements) ----------
+interface Scanned { id: number; el: Element; window: string }
 let lastScan = new Map<number, Scanned>();
 
-function resolveTarget(target: string) {
+async function resolveTarget(target: string): Promise<{ hwnd: number | null; title: string }> {
   const t = target.trim().toLowerCase();
+  const foreground = t === 'foreground' || t === 'active' || !t;
+  if (isMac) {
+    if (t === 'taskbar' || t === 'desktop' || t === 'dock') throw new Error('On macOS use open_app for the Dock, or scan a specific app window by name');
+    const wins = await appWindows();
+    const w = foreground ? wins.find((x) => x.focused) ?? wins.find((x) => !x.minimized) : (await findWindows(target))[0];
+    if (!w) throw new Error(foreground ? 'No application window is open' : `No open window matches "${target}"`);
+    return { hwnd: w.hwnd, title: w.title || w.process };
+  }
   if (t === 'taskbar') return { hwnd: Number(w32().FindWindowW('Shell_TrayWnd', null)), title: 'Taskbar' };
   if (t === 'desktop') return { hwnd: Number(w32().FindWindowW('Progman', null)), title: 'Desktop' };
-  if (t === 'foreground' || t === 'active' || !t) {
+  if (foreground) {
     const fg = Number(w32().GetForegroundWindow());
     const pid = [0];
     w32().GetWindowThreadProcessId(fg, pid);
+    const wins = await appWindows();
     if (fg && pid[0] !== process.pid) {
-      const info = appWindows().find((w) => w.hwnd === fg);
+      const info = wins.find((w) => w.hwnd === fg);
       return { hwnd: fg, title: info?.title ?? 'Active window' };
     }
-    const top = appWindows().find((w) => !w.minimized); // EnumWindows runs in z-order
+    const top = wins.find((w) => !w.minimized); // EnumWindows runs in z-order
     if (!top) throw new Error('No application window is open');
     return { hwnd: top.hwnd, title: top.title };
   }
-  const w = findWindows(target)[0];
+  const w = (await findWindows(target))[0];
   if (!w) throw new Error(`No open window matches "${target}"`);
   return { hwnd: w.hwnd, title: w.title };
 }
 
-const center = (e: UiaElement) => ({ x: e.x + e.w / 2, y: e.y + e.h / 2 });
+const center = (e: Element) => ({ x: e.x + e.w / 2, y: e.y + e.h / 2 });
 
 /** Glide + click at a physical point with the HUD click-through, plus a visual ripple. */
 async function clickPhysical(ctx: ToolContext, px: number, py: number, button: Button, clicks: number) {
@@ -53,7 +62,8 @@ export const uiTools: ToolDef[] = [
   {
     name: 'scan_ui',
     description:
-      'MOST ACCURATE way to operate apps. Reads every button, field, link, menu, tab and list item of a window via Windows UI Automation, ' +
+      'MOST ACCURATE way to operate apps. Reads every button, field, link, menu, tab and list item of a window via the OS accessibility API ' +
+      '(Windows UI Automation / macOS Accessibility), ' +
       'and sends you a screenshot with NUMBERED boxes on them. Then use click_element / set_element_text with those numbers. ' +
       'Works for desktop apps, File Explorer, Settings, the taskbar and the browser toolbar/tabs. Web page content may not be listed — use locate_on_screen for that.',
     parameters: obj({
@@ -64,15 +74,15 @@ export const uiTools: ToolDef[] = [
     }),
     timeoutMs: 30000,
     async run({ target, query, include_text, max }, ctx) {
-      if (!isWindows) throw new Error('UI Automation is Windows-only');
-      const t = resolveTarget(target);
-      let els = await scanWindow(t.hwnd, 600, include_text);
+      if (!isWindows && !isMac) throw new Error('Accessibility scanning needs Windows or macOS');
+      const t = await resolveTarget(target);
+      let els = await scanElements(t.hwnd, 600, include_text);
       if (query) {
         const q = query.toLowerCase();
         els = els.filter((e) => e.n.toLowerCase().includes(q));
       }
       const shot = await captureScreen(1600);
-      const onScreen = (e: UiaElement) => e.x + e.w > shot.origin.x && e.y + e.h > shot.origin.y && e.x < shot.origin.x + shot.physW && e.y < shot.origin.y + shot.physH;
+      const onScreen = (e: Element) => e.x + e.w > shot.origin.x && e.y + e.h > shot.origin.y && e.x < shot.origin.x + shot.physW && e.y < shot.origin.y + shot.physH;
       els = els.filter(onScreen).sort((a, b) => a.y - b.y || a.x - b.x).slice(0, max);
 
       lastScan = new Map();
@@ -115,18 +125,9 @@ export const uiTools: ToolDef[] = [
     async run({ id, action }, ctx) {
       const s = lastScan.get(id);
       if (!s) throw new Error(`No element #${id} in the last scan — call scan_ui again`);
-      if (action === 'invoke') {
-        const r = await actOn(s.el.i, 'invoke');
-        if (r?.done) return { invoked: s.el.n || s.el.t, via: r.via };
-        action = 'click'; // element has no invoke pattern: fall back to a real click
-      }
+      if (action === 'invoke') return { invoked: s.el.n || s.el.t, via: await pressElement(s.el, ctx.passthrough) };
       // Use the live rect: the window may have moved/scrolled since the scan.
-      let rect = s.el;
-      try {
-        const live = await actOn(s.el.i, 'rect', '');
-        if (live && live.w > 0 && !live.off) rect = { ...s.el, ...live };
-      } catch {}
-      const c = center(rect);
+      const c = center(await liveRect(s.el));
       if (action === 'hover') {
         await ctx.passthrough(() => glide(c.x, c.y));
         return { hovered: s.el.n || s.el.t };
@@ -146,21 +147,7 @@ export const uiTools: ToolDef[] = [
     async run({ id, text, submit }, ctx) {
       const s = lastScan.get(id);
       if (!s) throw new Error(`No element #${id} in the last scan — call scan_ui again`);
-      let via = 'ValuePattern';
-      const r = await actOn(s.el.i, 'set_text', text).catch(() => null);
-      if (!r?.done) {
-        // Fallback: click into the field, select all, paste (Unicode-safe).
-        via = 'click+paste';
-        const c = center(s.el);
-        await clickPhysical(ctx, c.x, c.y, 'left', 1);
-        await sleep(80);
-        const saved = await clipboard.readText().catch(() => '');
-        await clipboard.writeText(text);
-        await chord('ctrl+a');
-        await chord('ctrl+v');
-        await sleep(80);
-        setTimeout(() => clipboard.writeText(saved).catch(() => {}), 300);
-      }
+      const via = await setElementText(s.el, text, ctx.passthrough);
       if (submit) {
         await ensureAppForeground();
         await chord('enter');

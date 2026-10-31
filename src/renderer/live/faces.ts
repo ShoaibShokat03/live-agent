@@ -17,7 +17,7 @@ export function loadFaceModels() {
     await tf.ready();
     const uri = 'models://face/';
     await Promise.all([
-      faceapi.nets.tinyFaceDetector.loadFromUri(uri),
+      faceapi.nets.ssdMobilenetv1.loadFromUri(uri), // more accurate than the tiny detector (angles, small faces)
       faceapi.nets.faceLandmark68Net.loadFromUri(uri),
       faceapi.nets.faceRecognitionNet.loadFromUri(uri),
     ]);
@@ -55,7 +55,7 @@ async function getMatcher() {
 export async function detectFaces(input: HTMLVideoElement | HTMLCanvasElement): Promise<SeenFace[]> {
   await loadFaceModels();
   const results = await faceapi
-    .detectAllFaces(input, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
+    .detectAllFaces(input, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5, maxResults: 10 }))
     .withFaceLandmarks()
     .withFaceDescriptors();
   const m = await getMatcher();

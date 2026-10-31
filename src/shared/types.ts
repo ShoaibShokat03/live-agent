@@ -51,10 +51,24 @@ export interface StatsSnapshot {
 export interface AppConfig {
   apiKey: string;
   model: string;
+  /** Model used by locate_on_screen for precise visual targeting. */
+  visionModel: string;
   voice: string;
   userTitle: string;
   autoApprove: boolean;
   memories: { id: string; text: string; at: string }[];
+  /** Persona: JARVIS (male), FRIDAY (female) or a custom assistant. */
+  persona: 'jarvis' | 'friday' | 'custom';
+  assistantName: string;
+  gender: 'male' | 'female';
+  /** Custom persona description (style, accent, attitude). */
+  personality: string;
+  /** Listen locally for the assistant's name while asleep (offline Vosk). */
+  wakeWord: boolean;
+  /** Launch automatically when Windows starts (into the tray, asleep, listening for its name). */
+  startWithWindows: boolean;
+  /** Why a saved key couldn't be used (shown in Settings). */
+  keyIssue?: string;
 }
 
 export type FxEvent =
@@ -64,7 +78,14 @@ export type FxEvent =
   | { type: 'scan'; boxes: { x: number; y: number; width: number; height: number }[] }
   | { type: 'target'; box: { x: number; y: number; width: number; height: number }; label: string };
 
-export type AppEvent = { type: 'timer'; id: string; label: string } | { type: 'voice-model'; pct: number };
+export type AppEvent = { type: 'timer'; id: string; label: string } | { type: 'voice-model'; pct: number } | { type: 'device'; text: string } | { type: 'wake-model'; pct: number } | { type: 'notice'; title: string; text: string };
+
+export interface Turn { at: number; user: string; ai: string; tools: string[] }
+/** Live context injected into the system prompt at every (re)connect. */
+export interface BootContext { history: Turn[]; desktop: string; activity: string[]; os: 'windows' | 'mac' | 'linux' }
+
+export interface ModelInfo { id: string; name: string }
+export interface ModelList { live: ModelInfo[]; vision: ModelInfo[] }
 
 export interface PersonSummary { name: string; faceSamples: number; voiceSamples: number; since: string }
 export interface VoiceMatch { name: string | null; score: number; candidates: { name: string; score: number }[] }
@@ -90,6 +111,19 @@ export interface HudBridge {
   /** Make the overlay the real foreground window so it receives the keyboard. */
   focus(): void;
   readClipboard(): Promise<string>;
+  /** Make sure the offline wake-word model is on disk (downloads ~41 MB once). */
+  wakeModel(): Promise<void>;
+  bootContext(): Promise<BootContext>;
+  addTurn(t: Turn): void;
+  log(level: 'error' | 'warn' | 'info', src: string, msg: string, detail?: unknown): void;
+  openLogs(): void;
+  mcp: {
+    status(): Promise<{ name: string; ok: boolean; tools: number; error?: string }[]>;
+    open(): void;
+    reload(): Promise<{ name: string; ok: boolean; tools: number; error?: string }[]>;
+  };
+  /** Models available to an API key (defaults to the saved key); also validates the key. */
+  listModels(apiKey?: string): Promise<ModelList>;
   people: {
     list(): Promise<PersonSummary[]>;
     faces(): Promise<{ name: string; descriptors: number[][] }[]>;
@@ -100,6 +134,7 @@ export interface HudBridge {
   };
   hide(): void;
   quit(): void;
+  restart(): void;
   onHotkey(cb: (a: HotkeyAction) => void): void;
   onFx(cb: (e: FxEvent) => void): void;
   onEvent(cb: (e: AppEvent) => void): void;
