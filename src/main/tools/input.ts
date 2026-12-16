@@ -1,4 +1,4 @@
-import { clipboard } from 'electron';
+import { paste } from '../native/paste';
 import { toPhysical } from '../coords';
 import { chord, click, glide, keyDown, keyUp, mouseDown, mouseUp, rawChord, sleep, vk, wheel, type Button } from '../native/win32';
 import { isMac, osa } from '../native/mac';
@@ -97,14 +97,10 @@ export const inputTools: ToolDef[] = [
       ['text'],
     ),
     async run({ text, press_enter }, ctx) {
-      // Clipboard paste is instant and Unicode-safe; the user's clipboard is restored afterwards.
       await ensureAppForeground();
-      const saved = await clipboard.readText().catch(() => '');
-      await clipboard.writeText(text);
-      await chord('ctrl+v');
+      await paste(text);
       await sleep(80);
       if (press_enter) await chord('enter');
-      setTimeout(() => clipboard.writeText(saved).catch(() => {}), 300);
       ctx.emit('fx', { type: 'type', text });
       return { typed: text.length };
     },

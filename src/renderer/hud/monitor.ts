@@ -27,7 +27,7 @@ export function mountMonitor(root: HTMLElement): () => void {
     const val = ring.querySelector<SVGCircleElement>('.val')!;
     val.style.strokeDasharray = `${C}`;
     val.style.strokeDashoffset = `${C * (1 - pct / 100)}`;
-    val.style.stroke = pct > 85 ? '#ff2d55' : pct > 65 ? '#ff8a3d' : 'var(--accent)';
+    val.style.stroke = pct > 85 ? '#cf6a6a' : pct > 65 ? '#c9a15f' : 'var(--accent)';
     ring.querySelector('b')!.textContent = label;
   };
   const cpuHist: number[] = [], memHist: number[] = [];
@@ -45,21 +45,21 @@ export function mountMonitor(root: HTMLElement): () => void {
     cpuHist.push(s.cpu);
     memHist.push(memPct);
     if (cpuHist.length > 60) cpuHist.shift(), memHist.shift();
-    sparkline(root.querySelector('.sp-cpu')!, cpuHist, 100, '#ffc23d');
-    sparkline(root.querySelector('.sp-mem')!, memHist, 100, '#ff3b3b');
+    sparkline(root.querySelector('.sp-cpu')!, cpuHist, 100, '#7c9fd9');
+    sparkline(root.querySelector('.sp-mem')!, memHist, 100, '#c9a15f');
     if (cores.childElementCount !== s.cores.length) {
       cores.innerHTML = '';
       s.cores.forEach(() => cores.append(h('i')));
     }
     s.cores.forEach((v, i) => ((cores.children[i] as HTMLElement).style.setProperty('--v', `${v}%`)));
     const rows: [string, string][] = [
-      ['MEMORY', `${(s.memUsed / GB).toFixed(1)} / ${(s.memTotal / GB).toFixed(1)} GB`],
-      ['UPTIME', fmtUptime(s.uptime)],
-      ['CORES', String(s.cores.length)],
-      ['JARVIS MEM', `${Math.round(s.procMem / 1048576)} MB`],
-      ['NETWORK', navigator.onLine ? 'ONLINE' : 'OFFLINE'],
+      ['Memory', `${(s.memUsed / GB).toFixed(1)} / ${(s.memTotal / GB).toFixed(1)} GB`],
+      ['On for', fmtUptime(s.uptime)],
+      ['Cores', String(s.cores.length)],
+      ['Jarvis uses', `${Math.round(s.procMem / 1048576)} MB`],
+      ['Network', navigator.onLine ? 'Online' : 'Offline'],
     ];
-    if (battery) rows.push(['BATTERY', `${Math.round(battery.level * 100)}% ${battery.charging ? '(charging)' : ''}`]);
+    if (battery) rows.push(['Battery', `${Math.round(battery.level * 100)}% ${battery.charging ? '(charging)' : ''}`]);
     kv.innerHTML = rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
   };
   tick();

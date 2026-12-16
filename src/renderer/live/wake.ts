@@ -18,10 +18,14 @@ export class WakeWord {
   /** Recent audio, replayed to Gemini on wake so "JARVIS, open Chrome" works in one breath. */
   private ring: Int16Array[] = [];
   ready = false;
+  /** The words of the sentence being dictated, as far as they are known. */
+  onPartial: (text: string) => void = () => {};
 
   constructor(private onWake: (heard: string, recent: Int16Array[]) => void) {
     addEventListener('message', (e) => {
-      if (e.source !== this.frame?.contentWindow || e.data?.type !== 'wake') return;
+      if (e.source !== this.frame?.contentWindow) return;
+      if (e.data?.type === 'partial') return this.onPartial(e.data.text);
+      if (e.data?.type !== 'wake') return;
       this.onWake(e.data.word, this.ring.slice());
       this.ring = [];
     });

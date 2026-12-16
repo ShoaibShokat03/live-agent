@@ -99,7 +99,7 @@ const running = new Map<string, AbortController>();
 export const abortChat = (id: string) => running.get(id)?.abort();
 
 /** One streamed chat request. onText gets each piece of the answer as it is written. */
-export async function localChat(id: string, req: LocalChatRequest, onText: (t: string) => void = () => {}): Promise<LocalChatResult> {
+export async function localChat(id: string, req: LocalChatRequest, onText: (t: string) => void = () => {}, onCall: (c: LocalChatResult['calls'][number]) => void = () => {}): Promise<LocalChatResult> {
   const m = last.model ?? (await detectLocal()).model;
   if (!m) throw new Error(`No local model: ${last.reason}`);
   const ac = new AbortController();
@@ -131,7 +131,10 @@ export async function localChat(id: string, req: LocalChatRequest, onText: (t: s
         out.text += j.message.content;
         onText(j.message.content);
       }
-      for (const c of j.message?.tool_calls ?? []) if (c.function?.name) out.calls.push({ name: c.function.name, args: c.function.arguments ?? {} });
+      for (const c of j.message?.tool_calls ?? []) if (c.function?.name) {
+        out.calls.push({ name: c.function.name, args: c.function.arguments ?? {} });
+        onCall(out.calls.at(-1)!); // it can start while the model writes the next one
+      }
       if (j.done && !id.startsWith('warm')) log('info', 'local', `Read ${j.prompt_eval_count ?? 0} words in ${Math.round((j.prompt_eval_duration ?? 0) / 1e6)} ms, wrote ${j.eval_count ?? 0} in ${Math.round((j.eval_duration ?? 0) / 1e6)} ms`);
       if (j.done) out.promptTokens = (j.prompt_eval_count ?? 0) + (j.eval_count ?? 0);
     };

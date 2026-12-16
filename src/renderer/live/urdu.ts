@@ -21,6 +21,10 @@ const LINES: [RegExp, Say][] = [
   [/^Clicked/, () => 'کلک کر دیا ہے۔'],
   [/^Timer started/, () => 'ٹائمر شروع ہو گیا ہے۔'],
   [/^Here it is/, () => 'یہ رہا۔'],
+  [/^(Wi-Fi|Bluetooth) is (on|off)/, (m) => `${m[1] === 'Wi-Fi' ? 'وائی فائی' : 'بلوٹوتھ'} ${m[2] === 'on' ? 'چل گیا ہے' : 'بند ہو گیا ہے'}۔`],
+  [/^Brightness (\d+)/, (m) => `روشنی ${m[1]} فیصد ہے۔`],
+  [/^Locking/, (_m, f) => `سکرین لاک کر ${f ? 'رہی' : 'رہا'} ہوں۔`],
+  [/^I did not do that/, () => 'معذرت، یہ کام نہیں ہوا۔ ذرا دوسرے لفظوں میں کہیں۔'],
   [/^Done/, () => 'ہو گیا۔'],
 ];
 
@@ -59,7 +63,12 @@ function appIn(said: string): string | null {
 export function urduCommand(text: string): string | null {
   const t = text.replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0)).replace(/[\u064b-\u065f۔،؟!.?,]/g, '').replace(/\s+/g, ' ').trim();
   if (!/[\u0600-\u06ff]/.test(t) || t.split(' ').length > 8) return null;
-  const open = t.match(/^(.+?) (?:کو )?(?:کھولو|کھول ?دو|کھولیں|کھول دیں|کھولدو|چلاؤ|چلا دو|اوپن کرو)$/);
+  // "Open the browser and open YouTube": a site opens the browser by itself.
+  const site = t.match(/^(?:براؤزر|براوزر|کروم|گوگل کروم) (?:کو )?(?:کھول|اوپن) ?(?:کر کے|کرکے|کرو|کر|کے) (?:اور |پھر )?(.+)$/);
+  if (site) return urduCommand(site[1]);
+  const radio = t.match(/^(?:میرا |میری )?(وا?ئی? ?فائی?|وای فای|بلو ?ٹو?تھ) (?:کو )?(بند|آف|اوف|آن|اون|چلا|کھول|چالو) ?(?:کرو|کر ?دو|کریں|کر دیں|دو)$/);
+  if (radio) return `${/^و/.test(radio[1]) ? 'wifi' : 'bluetooth'} ${/بند|آف|اوف/.test(radio[2]) ? 'off' : 'on'}`;
+  const open = t.match(/^(.+?) (?:کو )?(?:کھولو|کھول ?دو|کھولیں|کھول دیں|کھولدو|کولو|کونو|کھولوں|چلاؤ|چلا دو|اوپن کرو)$/);
   const said = open?.[1] ?? t.match(/^(?:اوپن|اوپین) (.+)$/)?.[1];
   const app = said && appIn(said);
   if (app) return app + ' kholo';

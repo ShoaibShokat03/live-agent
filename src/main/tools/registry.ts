@@ -30,6 +30,9 @@ export interface ToolDef<A = any> {
 /** After these, the model is told whether the screen changed, so it needn't look again to check. */
 const REPORTS_CHANGE = new Set(['mouse_click', 'press_keys', 'type_text', 'click_element', 'locate_on_screen', 'click_text', 'type_into']);
 
+/** Set by on-screen.ts: wait for a window that is still opening, and keep the list of buttons ready. */
+export const hooks: { before: (name: string, args: any) => Promise<void>; after: (name: string) => void } = { before: async () => {}, after: () => {} };
+
 const tools = new Map<string, ToolDef>();
 
 export const obj = (properties: Record<string, JSONSchema>, required: string[] = []): JSONSchema => ({
@@ -78,7 +81,11 @@ export async function execute(name: string, rawArgs: unknown, ctx: ToolContext):
   const limit = def.timeoutMs ?? 20000;
   const stop = guard.watch(input);
   let timer: NodeJS.Timeout | undefined;
+  let entered = false;
   try {
+    guard.check(input);
+    await hooks.before(name, v.value);
+    entered = true;
     guard.check(input);
     const before = REPORTS_CHANGE.has(name) ? snapshot() : null;
     const timeout = new Promise<never>((_, rej) => {
@@ -99,5 +106,6 @@ export async function execute(name: string, rawArgs: unknown, ctx: ToolContext):
   } finally {
     clearTimeout(timer);
     stop.done();
+    if (entered) hooks.after(name);
   }
 }

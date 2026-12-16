@@ -262,6 +262,41 @@ export const deviceTools: ToolDef[] = [
     },
   },
   {
+    name: 'switch_device',
+    description: 'Turn Wi-Fi or Bluetooth on or off, or set the screen brightness (value 0-100, or up / down).',
+    parameters: obj({ device: { type: 'string', enum: ['wifi', 'bluetooth', 'brightness'] }, value: { type: 'string', description: 'on, off, up, down or 0-100' } }, ['device', 'value']),
+    timeoutMs: 30000,
+    async run({ device, value }) {
+      if (process.platform !== 'win32') throw new Error('This works on Windows only');
+      const v = String(value).toLowerCase().trim();
+      if (device === 'brightness') {
+        const step = /up|more|on/.test(v) ? 20 : /down|less|off/.test(v) ? -20 : null;
+        const to = step === null ? parseInt(v, 10) : null;
+        if (step === null && Number.isNaN(to)) throw new Error('Say up, down, or a number from 0 to 100');
+        const out = await ps(`$ErrorActionPreference='Stop'; $now=(Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness
+$to=[math]::Max(5,[math]::Min(100,${step === null ? to : `$now+(${step})`}))
+$m=Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1
+Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$to} | Out-Null; $to`).catch(() => { throw new Error('This screen does not let Windows change its brightness'); });
+        return { device, brightness: Number(out.trim()) };
+      }
+      const on = /^(on|enable|true|yes)/.test(v);
+      if (!on && !/^(off|disable|false|no)/.test(v)) throw new Error('Say on or off');
+      // The same switch as in Windows' quick settings: needs no administrator rights.
+      const out = await ps(`$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$as=([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
+function Wait-Op($op,$type){ $t=$as.MakeGenericMethod($type).Invoke($null,@($op)); $t.Wait(-1) | Out-Null; $t.Result }
+[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+[Windows.Devices.Radios.RadioAccessStatus,Windows.System.Devices,ContentType=WindowsRuntime] | Out-Null
+Wait-Op ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) | Out-Null
+$r=Wait-Op ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) | Where-Object { $_.Kind -eq '${device === 'wifi' ? 'WiFi' : 'Bluetooth'}' } | Select-Object -First 1
+if(-not $r){ 'missing' } else { $a=Wait-Op ($r.SetStateAsync('${on ? 'On' : 'Off'}')) ([Windows.Devices.Radios.RadioAccessStatus]); "$a $($r.State)" }`);
+      const name = device === 'wifi' ? 'Wi-Fi' : 'Bluetooth';
+      if (/missing/.test(out)) throw new Error(`This PC has no ${name}`);
+      if (!/Allowed/.test(out)) throw new Error(`Windows did not allow JARVIS to switch ${name}`);
+      return { device: name, state: on ? 'on' : 'off' };
+    },
+  },
+  {
     name: 'system_power',
     description:
       'Power control of the PC: lock, sleep, hibernate, restart, shutdown, sign_out, or cancel a scheduled restart/shutdown. ' +

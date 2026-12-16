@@ -75,6 +75,8 @@ namespace NUia {
     const int P_RECT = 30001, P_TYPE = 30003, P_NAME = 30005, P_FOCUS = 30008, P_ENABLED = 30010, P_OFF = 30022, P_VALUE = 30045, P_SELECTED = 30079;
     static IUIAutomation A;
     static List<IUIAutomationElement> Last = new List<IUIAutomationElement>();
+    const int LIVE = 1000000; // numbers of the background reader's list, so it never renumbers a scan in use
+    static List<IUIAutomationElement> Live = new List<IUIAutomationElement>();
     static readonly Dictionary<int, string> Types = new Dictionary<int, string> {
       {50000,"Button"},{50002,"CheckBox"},{50003,"ComboBox"},{50004,"Edit"},{50005,"Hyperlink"},{50006,"Image"},{50007,"ListItem"},
       {50010,"MenuBar"},{50011,"MenuItem"},{50013,"RadioButton"},{50015,"Slider"},{50016,"Spinner"},{50019,"TabItem"},{50020,"Text"},
@@ -98,7 +100,7 @@ namespace NUia {
 
     static double[] Rect(object v) { var r = v as double[]; return r != null && r.Length == 4 ? r : new double[4]; }
 
-    public static string Scan(long hwnd, int max, bool text) {
+    public static string Scan(long hwnd, int max, bool text, bool live) {
       var a = Get();
       var root = a.ElementFromHandle(new IntPtr(hwnd));
       var cr = a.CreateCacheRequest();
@@ -107,7 +109,9 @@ namespace NUia {
       var arr = root.FindAllBuildCache(4, a.get_ControlViewCondition(), cr);
       var rootRect = Rect(root.GetCurrentPropertyValue(P_RECT));
       double rootArea = Math.Max(1, rootRect[2] * rootRect[3]);
-      Last = new List<IUIAutomationElement>();
+      var found = new List<IUIAutomationElement>();
+      if (live) Live = found; else Last = found;
+      int start = live ? LIVE : 0;
       var sb = new StringBuilder("{\"items\":[");
       int n = arr == null ? 0 : arr.get_Length(), count = 0;
       for (int k = 0; k < n && count < max; k++) {
@@ -122,9 +126,9 @@ namespace NUia {
         if ((type == "Text" || type == "Image") && (!text || name.Length == 0)) continue;
         // Panes are containers; keep only small named ones (e.g. Windows 10 taskbar items).
         if (type == "Pane" && (name.Length == 0 || r[2] * r[3] > rootArea / 6)) continue;
-        Last.Add(e);
+        found.Add(e);
         if (count++ > 0) sb.Append(',');
-        sb.Append("{\"i\":").Append(Last.Count - 1).Append(",\"t\":\"").Append(type).Append("\",\"n\":");
+        sb.Append("{\"i\":").Append(start + found.Count - 1).Append(",\"t\":\"").Append(type).Append("\",\"n\":");
         Esc(sb, name);
         sb.Append(",\"x\":").Append((int)r[0]).Append(",\"y\":").Append((int)r[1]).Append(",\"w\":").Append((int)r[2]).Append(",\"h\":").Append((int)r[3]);
         sb.Append(",\"en\":").Append(Convert.ToBoolean(e.GetCachedPropertyValue(P_ENABLED)) ? "true" : "false");
@@ -144,8 +148,10 @@ namespace NUia {
     }
 
     public static string Act(int i, string action, string text) {
-      if (i < 0 || i >= Last.Count) throw new Exception("Element " + i + " not found - scan again");
-      var e = Last[i];
+      var from = i >= LIVE ? Live : Last;
+      int at = i >= LIVE ? i - LIVE : i;
+      if (at < 0 || at >= from.Count) throw new Exception("Element " + i + " not found - scan again");
+      var e = from[at];
       switch (action) {
         case "rect": {
           var r = Rect(e.GetCurrentPropertyValue(P_RECT));
@@ -283,8 +289,8 @@ class UiaHost {
 
 export const uia = new UiaHost();
 
-export async function scanWindow(hwnd: number, max = 200, includeText = false): Promise<UiaElement[]> {
-  const r = await uia.call<{ items: UiaElement[] }>(`[NUia.Engine]::Scan(${hwnd}, ${max}, ${includeText ? '$true' : '$false'})`);
+export async function scanWindow(hwnd: number, max = 200, includeText = false, live = false): Promise<UiaElement[]> {
+  const r = await uia.call<{ items: UiaElement[] }>(`[NUia.Engine]::Scan(${hwnd}, ${max}, ${includeText ? '$true' : '$false'}, ${live ? '$true' : '$false'})`);
   return r?.items ?? [];
 }
 

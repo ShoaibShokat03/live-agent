@@ -16,6 +16,8 @@ export interface DesktopEvent {
 }
 
 const MAX_EVENTS = 80;
+/** Called when another window comes to the front. */
+export const watchers = { focus: () => {} };
 const events: DesktopEvent[] = [];
 let known = new Map<string, WinInfo>();
 let lastFocus = '';
@@ -50,7 +52,9 @@ async function poll() {
   }
   const fg = now.find((w) => w.focused);
   if (fg && keyOf(fg) !== lastFocus && started) push({ at: t, kind: 'focused', app: appLabel(fg.process), title: fg.title, windowId: fg.hwnd });
+  const moved = !!fg && keyOf(fg) !== lastFocus;
   if (fg) lastFocus = keyOf(fg);
+  if (moved) watchers.focus();
   known = next;
   started = true;
 }

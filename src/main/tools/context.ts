@@ -3,7 +3,7 @@
  * tabs and URLs, taskbar), what is heavy (processes), and precise tab/navigation control.
  * Windows: UI Automation. macOS: Accessibility + AppleScript (exact tabs/URLs per browser).
  */
-import { clipboard } from 'electron';
+import { paste } from '../native/paste';
 import { execFile } from 'node:child_process';
 import { scanWindow, actOn, type UiaElement } from '../native/uia';
 import { chord, isWindows, sleep, w32, type WinInfo } from '../native/win32';
@@ -114,12 +114,9 @@ function processes(): Promise<{ name: string; count: number; memMB: number }[]> 
 }
 
 async function pasteAndEnter(text: string) {
-  const saved = await clipboard.readText().catch(() => '');
-  await clipboard.writeText(text);
-  await chord('ctrl+v');
+  await paste(text);
   await sleep(60);
   await chord('enter');
-  setTimeout(() => clipboard.writeText(saved).catch(() => {}), 300);
 }
 
 async function pickBrowserWindow(windowId?: number, browser?: string): Promise<WinInfo> {

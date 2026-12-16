@@ -21,6 +21,11 @@ const tidy = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}:%+ ]+/gu, ' ')
 const media = (action: string, steps?: number): Quick => ({ call: { name: 'media_control', args: { action, ...(steps ? { steps } : {}) } } });
 const keys = (k: string, say = ''): Quick => ({ call: { name: 'press_keys', args: { keys: k } }, say });
 
+const flip = (device: 'wifi' | 'bluetooth', on: boolean): Quick => ({ call: { name: 'switch_device', args: { device, value: on ? 'on' : 'off' } }, say: `${device === 'wifi' ? 'Wi-Fi' : 'Bluetooth'} is ${on ? 'on' : 'off'}.` });
+const light = (value: string): Quick => ({ call: { name: 'switch_device', args: { device: 'brightness', value } }, say: (r) => `Brightness ${r?.brightness ?? value} percent.` });
+const radio = (s: string) => (/blue/.test(s) ? 'bluetooth' : 'wifi');
+const RADIO = '(wi ?fi|bluetooth|blue tooth)';
+
 const RULES: [RegExp, (m: RegExpMatchArray) => Quick][] = [
   [/^(stop|cancel|ruko|ruk jao|bas|bas karo|chup|quiet|shut up|stop it|rehne do)$/, () => ({ control: 'stop' })],
   [/^(go to sleep|sleep|stand by|so jao)$/, () => ({ control: 'sleep' })],
@@ -32,6 +37,14 @@ const RULES: [RegExp, (m: RegExpMatchArray) => Quick][] = [
   [/^previous( song| track| video)?$|^pichla( gana)?$/, () => media('previous')],
   [/^scroll( it)? down$|^(page )?down$|^neeche( karo| jao)?$|^nichay( karo| jao)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: 6 } } })],
   [/^scroll( it)? up$|^(page )?up$|^(upar|ooper)( karo| jao)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: -6 } } })],
+  [new RegExp(`^(?:turn |switch |put )?(on|off) (?:the |my )?${RADIO}$`), (m) => flip(radio(m[2]), m[1] === 'on')],
+  [new RegExp(`^(?:turn |switch |put )?(?:the |my )?${RADIO} (on|off)$`), (m) => flip(radio(m[1]), m[2] === 'on')],
+  [new RegExp(`^(enable|disable|connect|disconnect) (?:the |my )?${RADIO}$`), (m) => flip(radio(m[2]), !m[1].startsWith('dis'))],
+  [new RegExp(`^${RADIO} (band|on|off|chalu|chala|khol) ?(karo|kar do|do)?$`), (m) => flip(radio(m[1]), !/band|off/.test(m[2]))],
+  [/^(increase|raise|turn up) (the )?(screen )?brightness$|^(screen )?brightness (up|barhao|barha do|zyada karo)$/, () => light('up')],
+  [/^(decrease|lower|reduce|turn down) (the )?(screen )?brightness$|^(screen )?brightness (down|kam karo|kam kar do)$/, () => light('down')],
+  [/^(?:set )?(?:the )?(?:screen )?brightness (?:to )?(\d+)(?: ?%| percent)?$/, (m) => light(m[1])],
+  [/^lock( the| my| this)?( pc| computer| screen| laptop)?$|^(pc|computer|screen|laptop) lock karo$/, () => ({ call: { name: 'system_power', args: { action: 'lock' } }, say: 'Locking the screen.' })],
   [/^(go )?back$|^wapas( jao)?$|^peeche( jao)?$/, () => keys('alt+left')],
   [/^(new|open( a)? new) tab$|^(naya|nayi) tab( kholo)?$/, () => keys('ctrl+t')],
   [/^close (this |the )?tab$|^tab band karo$/, () => keys('ctrl+w')],
@@ -58,7 +71,7 @@ export async function quickCommand(text: string): Promise<Quick | null> {
   text = urduCommand(text) ?? text;
   const own = ownCommand(text);
   if (own) return own;
-  const t = tidy(text);
+  const t = tidy(text).replace(/^(open|launch|start) (the |my )?(browser|chrome|google chrome|edge) (and|then|and then) (?=open |go to )|^(browser|chrome) (kholo|khol kar|khol ke|open karo|open kar ke|open karke) (aur )?/, '').replace(/^go to (?=\w+$)/, 'open ');
   if (!t || t.length > 60) return null;
   for (const [re, make] of RULES) {
     const m = t.match(re);

@@ -3,18 +3,18 @@
  * tree (mac.ts). Element boxes are in each platform's input units — physical pixels on Windows,
  * points on macOS — exactly what the mouse functions expect.
  */
-import { clipboard } from 'electron';
-import { chord, click, glide, sleep } from './win32';
+import { paste } from './paste';
+import { click, glide, sleep } from './win32';
 import { isMac, scanMacWindow, type MacElement } from './mac';
 import { actOn, scanWindow, type UiaElement } from './uia';
 
 export type Element = UiaElement | MacElement;
 
 /** hwnd/window id; null = the frontmost app's front window (macOS). */
-export async function scanElements(id: number | null, max = 400, text = false): Promise<Element[]> {
+export async function scanElements(id: number | null, max = 400, text = false, live = false): Promise<Element[]> {
   if (isMac) return scanMacWindow(id, max, text);
   if (id === null) throw new Error('A window is required');
-  return scanWindow(id, max, text);
+  return scanWindow(id, max, text, live);
 }
 
 /** Press a button/tab/checkbox: accessibility "invoke" on Windows, a real click on macOS. */
@@ -41,12 +41,8 @@ export async function setElementText(el: Element, text: string, passthrough: <T>
     await click('left', 1);
   });
   await sleep(80);
-  const saved = await clipboard.readText().catch(() => '');
-  await clipboard.writeText(text);
-  await chord('ctrl+a'); // ⌘A on macOS (chord translates)
-  await chord('ctrl+v');
+  await paste(text, true);
   await sleep(80);
-  setTimeout(() => clipboard.writeText(saved).catch(() => {}), 300);
   return 'click+paste';
 }
 

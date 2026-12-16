@@ -9,7 +9,7 @@ export function toast(title: string, message = '', level: Level = 'info', second
   const el = h(
     'div',
     { class: `toast ${level}`, 'data-hit': true },
-    h('span', { class: 'toast-icon' }, iconEl(level, 20)),
+    h('span', { class: 'toast-icon' }, iconEl(level, 14)),
     h('div', { class: 'toast-text' }, h('b', {}, title), message ? h('p', {}, message) : null),
     h('i', { class: 'toast-bar' }),
   );
@@ -47,7 +47,7 @@ export function logEnd(id: string, ok: boolean, ms: number, detail?: string) {
   if (!el) return;
   el.classList.remove('run');
   el.classList.add(ok ? 'ok' : 'err');
-  el.querySelector('.log-status')!.textContent = ok ? `${ms}ms` : 'FAIL';
+  el.querySelector('.log-status')!.textContent = ok ? `${ms}ms` : 'failed';
   if (detail) el.title = detail;
   if (!document.querySelector('.log-row.run')) $('#log').classList.remove('active');
 }
@@ -87,7 +87,7 @@ export function markRegion(box: { x: number; y: number; width: number; height: n
 
 /** Teaching overlay: a hand-drawn style circle, arrow, box or highlight with a hint beside it. */
 export function draw(d: DrawSpec) {
-  const pad = d.shape === 'circle' ? 14 : d.shape === 'box' ? 6 : 2;
+  const pad = d.shape === 'circle' ? 10 : d.shape === 'box' ? 6 : 2;
   const w = Math.max(28, nw(d.width)) + pad * 2, hgt = Math.max(24, nh(d.height)) + pad * 2;
   const left = nx(d.x + d.width / 2) - w / 2, top = ny(d.y + d.height / 2) - hgt / 2;
   const el = h('div', { class: `fx-draw ${d.shape}` });
@@ -157,15 +157,14 @@ export const denyOpenConfirm = () => document.querySelector('.confirm') && cance
 export function confirmAction(title: string, detail: string): Promise<boolean> {
   const run = () =>
     new Promise<boolean>((resolve) => {
-      const approve = h('button', { class: 'btn approve' }, 'APPROVE');
-      const deny = h('button', { class: 'btn deny' }, 'DENY');
+      const approve = h('button', { class: 'btn approve' }, 'Allow');
+      const deny = h('button', { class: 'btn deny' }, 'Cancel');
       cancelConfirm = () => deny.click();
       const el = h(
         'div',
         { class: 'confirm', 'data-hit': true },
-        h('div', { class: 'confirm-head' }, iconEl('shield', 14), ' AUTHORIZATION REQUIRED'),
         h('div', { class: 'confirm-title' }, title),
-        h('pre', { class: 'confirm-detail' }, detail),
+        detail ? h('pre', { class: 'confirm-detail' }, detail) : null,
         h('div', { class: 'confirm-actions' }, deny, approve),
         h('i', { class: 'confirm-timer' }),
       );

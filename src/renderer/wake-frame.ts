@@ -21,13 +21,19 @@ function dictation() {
     words.push(...(r.result?.result ?? []));
     if (ending) reply();
   });
+  dict.on('partialresult', (r: any) => {
+    const so = [...words.map((w) => w.word), r.result?.partial].filter(Boolean).join(' ');
+    if (so && so !== partial) post({ type: 'partial', text: (partial = so) });
+  });
   return dict;
 }
+let partial = '';
 function reply() {
   ending = false;
   const text = words.map((w) => w.word).join(' ');
   const conf = words.length ? Math.min(...words.map((w) => w.conf)) : 0;
   words = [];
+  partial = '';
   post({ type: 'dictation', text, conf });
 }
 

@@ -1,3 +1,4 @@
+import { routines } from '../live/plan';
 import { toFact } from '../../shared/facts';
 import type { AppConfig, LocalInfo, ModelInfo, ModelList } from '../../shared/types';
 import { $, h, hud } from '../bridge';
@@ -93,8 +94,8 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
     const engine = choice([['auto', 'Automatic'], ['cloud', 'Gemini only'], ['local', 'Offline only']], cfg.engine);
     const key = h('input', { type: 'password', spellcheck: 'false', autocomplete: 'off', placeholder: cfg.apiKey ? `Saved key ${mask(cfg.apiKey)} — leave empty to keep it` : 'Paste your Gemini API key' });
     const showBtn = h('button', { class: 'btn ghost', title: 'Show / hide key' }, iconEl('eye', 14));
-    const pasteBtn = h('button', { class: 'btn ghost', title: 'Paste from clipboard' }, iconEl('copy', 14), ' PASTE');
-    const testBtn = h('button', { class: 'btn ghost', title: 'Check the key and load its models' }, 'TEST');
+    const pasteBtn = h('button', { class: 'btn ghost', title: 'Paste from clipboard' }, iconEl('copy', 14), ' Paste');
+    const testBtn = h('button', { class: 'btn ghost', title: 'Check the key and load its models' }, 'Test');
     const keyStatus = h('div', { class: 'set-status' });
     const liveSel = h('select', { class: 'set-select' });
     const visionSel = h('select', { class: 'set-select' });
@@ -139,7 +140,7 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
     const rate = choice([['0.9', 'Slow'], ['1.08', 'Normal'], ['1.25', 'Fast'], ['1.5', 'Very fast']], String(cfg.speechRate));
     const voiceStatus = h('div', { class: 'set-status' });
     const tryVoice = (lang: 'en' | 'ur', text: string) => {
-      const b = h('button', { class: 'btn ghost' }, iconEl('mic', 13), lang === 'en' ? ' HEAR ENGLISH' : ' HEAR URDU');
+      const b = h('button', { class: 'btn ghost' }, iconEl('mic', 13), lang === 'en' ? ' Hear English' : ' Hear Urdu');
       b.addEventListener('click', async () => {
         b.disabled = true;
         voiceStatus.className = 'set-status busy';
@@ -195,8 +196,8 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
     const kind = choice([['fact', 'Fact'], ['rule', 'Rule']], 'fact');
     const addBtn = h('button', { class: 'btn approve' }, 'ADD');
     const noteIn = h('textarea', { class: 'set-area', rows: '3', placeholder: 'Paste prices, instructions, notes, anything you want to ask about later…' });
-    const noteBtn = h('button', { class: 'btn ghost' }, 'LEARN THIS TEXT');
-    const docBtn = h('button', { class: 'btn ghost' }, iconEl('copy', 13), ' LEARN A FILE');
+    const noteBtn = h('button', { class: 'btn ghost' }, 'Learn this text');
+    const docBtn = h('button', { class: 'btn ghost' }, iconEl('copy', 13), ' Learn a file');
     kind.el.classList.add('local-only');
     kind.el.addEventListener('change', () => (factIn.placeholder = kind.value === 'rule' ? 'e.g. Always answer me in Urdu' : 'e.g. My car is a red Corolla'));
     const tell = (text: string, state: 'ok' | 'bad' | 'busy') => {
@@ -221,9 +222,10 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
         });
         memList.append(h('div', { class: 'mem' }, h('b', { class: `tag ${tag.toLowerCase()}` }, tag), h('span', {}, text), h('i', {}, new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })), del));
       };
-      for (const p of people) line('VOICE', `${p.name} — recognised by voice`, p.since, '', () => hud.people.forget(p.name));
-      for (const d of m.docs) line('FILE', `${d.title} — ${d.parts} part${d.parts === 1 ? '' : 's'}`, d.at, d.id);
-      for (const i of m.items) line(i.kind === 'rule' ? 'RULE' : 'FACT', i.text, i.at, i.id);
+      for (const p of people) line('Voice', `${p.name} — recognised by voice`, p.since, '', () => hud.people.forget(p.name));
+      for (const d of m.docs) line('File', `${d.title} — ${d.parts} part${d.parts === 1 ? '' : 's'}`, d.at, d.id);
+      for (const i of m.items) line(i.kind === 'rule' ? 'Rule' : 'Fact', i.text, i.at, i.id);
+      for (const [key, r] of Object.entries(routines.all())) line('Task', `${r.said} (${r.steps.length} step${r.steps.length === 1 ? '' : 's'}, done without thinking)`, new Date(r.at).toISOString(), key, async () => routines.drop(key));
       if (!memList.children.length) memList.append(h('p', { class: 'empty' }, 'Nothing saved yet. Say "remember that…" at any time, or add something above.'));
       filterMemory();
     };
@@ -282,8 +284,8 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
       b.addEventListener('click', run);
       return b;
     };
-    const editConns = button('EDIT', () => hud.mcp.open());
-    const reloadConns = button('RELOAD', async () => {
+    const editConns = button('Edit', () => hud.mcp.open());
+    const reloadConns = button('Reload', async () => {
       connList.textContent = 'Reconnecting…';
       renderConns(await hud.mcp.reload());
       reconnectNeeded = true;
@@ -335,12 +337,12 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
       ]],
       ['Connections', 'maximize', 'Other services it can use, and its logs.', [
         group('Connectors', wide('Services', 'Add tools such as GitHub, Gmail, Slack or your smart home.', connList, actions(editConns, reloadConns))),
-        group('Troubleshooting', item('Error logs', 'Opens the folder with the log files.', button('OPEN LOGS', () => hud.openLogs()))),
+        group('Troubleshooting', item('Error logs', 'Opens the folder with the log files.', button('Open logs', () => hud.openLogs()))),
       ]],
     ];
 
-    const save = h('button', { class: 'btn approve', title: 'Ctrl+S' }, 'SAVE');
-    const cancel = h('button', { class: 'btn deny', title: 'Esc' }, 'CLOSE');
+    const save = h('button', { class: 'btn approve', title: 'Ctrl+S' }, 'Save');
+    const cancel = h('button', { class: 'btn deny', title: 'Esc' }, 'Close');
     const footNote = h('div', { class: 'set-note' });
     const find = h('input', { type: 'text', class: 'set-find', spellcheck: 'false', placeholder: 'Search settings…' });
     const nav = h('nav', { class: 'set-nav' });
@@ -391,7 +393,7 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
     const card = h(
       'div',
       { class: 'settings', 'data-hit': true, role: 'dialog', 'aria-label': 'Settings' },
-      h('aside', { class: 'set-side' }, h('div', { class: 'set-brand' }, firstRun ? 'WELCOME' : 'SETTINGS'), find, nav, h('div', { class: 'set-tip' }, 'You can also just ask: "talk slower", "go offline", "call me boss", "use a female voice".')),
+      h('aside', { class: 'set-side' }, h('div', { class: 'set-brand' }, firstRun ? 'Welcome' : 'Settings'), find, nav, h('div', { class: 'set-tip' }, 'You can also just ask: "talk slower", "go offline", "call me boss", "use a female voice".')),
       h('div', { class: 'set-main' }, body, h('div', { class: 'set-foot' }, footNote, h('div', { class: 'set-actions' }, firstRun ? null : cancel, save))),
     );
     if (firstRun) body.prepend(h('p', { class: 'set-welcome' }, 'Paste a Gemini API key below to start. Or use it offline without a key: install Ollama and run "ollama pull gemma4:e2b", and it connects by itself.'));
@@ -470,7 +472,7 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
         note(text, true);
       } finally {
         saving = save.disabled = false;
-        save.textContent = 'SAVE';
+        save.textContent = 'Save';
       }
     }
     save.addEventListener('click', go);

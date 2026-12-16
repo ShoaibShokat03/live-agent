@@ -35,7 +35,7 @@ function mountChecklist(body: HTMLElement) {
 
 // ---------------- HUD widget positions ----------------
 const POSITIONS = ['top-left', 'top', 'top-right', 'left', 'right', 'bottom-left', 'bottom', 'bottom-right', 'center', 'reset'];
-const WIDGETS: Record<string, string> = { log: '#log', topbar: '#topbar', core: '#core', stats: '#log' };
+const WIDGETS: Record<string, string> = { log: '#log', topbar: '#core', core: '#core', stats: '#log' };
 
 function place(el: HTMLElement, pos: string) {
   const s = el.style;
@@ -43,7 +43,7 @@ function place(el: HTMLElement, pos: string) {
   if (pos === 'reset') return;
   const m = 16;
   if (pos.includes('top')) s.top = `${m}px`;
-  if (pos.includes('bottom')) s.bottom = `${m}px`;
+  if (pos.includes('bottom')) s.bottom = `${m + 34}px`; // above the taskbar
   if (pos.includes('left')) s.left = `${m}px`;
   if (pos.includes('right')) s.right = `${m}px`;
   if (pos === 'top' || pos === 'bottom') {

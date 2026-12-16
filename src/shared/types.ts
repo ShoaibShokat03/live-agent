@@ -114,6 +114,7 @@ export type FxEvent =
   | { type: 'ask'; id: number; title: string; detail: string }
   | { type: 'control'; kind: 'takeover' | 'stop' }
   | { type: 'local-text'; id: string; text: string }
+  | { type: 'local-call'; id: string; call: { name: string; args: Record<string, unknown> } }
   | { type: 'click'; x: number; y: number; button: string }
   | { type: 'move'; x: number; y: number }
   | { type: 'type'; text: string }
@@ -183,6 +184,10 @@ export interface HudBridge {
   };
   /** Exact name of an installed app that clearly matches, or null. */
   matchApp(name: string): Promise<string | null>;
+  /** Exact label of a button, link or field in the window in front, or null. */
+  onScreen(name: string): Promise<string | null>;
+  /** Have the window in front read now, so the next click finds its target at once. */
+  readAhead(): void;
   stats(): Promise<StatsSnapshot>;
   /** Latest screen frame; null when nothing changed since the last one. force = always send. */
   screenFrame(force?: boolean): Promise<(ToolImage & { width: number; height: number }) | null>;

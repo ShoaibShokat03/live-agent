@@ -61,7 +61,7 @@ export function initPanels() {
 export const newId = (prefix = 'p') => `${prefix}${(++seq).toString(36)}`;
 
 // ---------- placement ----------
-const DEFAULT_W = 400, DEFAULT_H = 300;
+const DEFAULT_W = 300, DEFAULT_H = 220;
 
 interface Box { x: number; y: number; w: number; h: number }
 
@@ -84,7 +84,7 @@ function autoPlace(self: HTMLElement, w: number, hgt: number) {
   const blocked: (Box & { weight: number })[] = [...panels.values()]
     .filter((p) => p.el !== self && !p.el.classList.contains('closing'))
     .map((p) => ({ ...boxOf(p.el), weight: 1 }));
-  for (const sel of ['#topbar', '#core', '#log']) {
+  for (const sel of ['#core', '#log']) {
     const el = document.querySelector<HTMLElement>(sel);
     const r = el?.getBoundingClientRect();
     if (r && r.width && getComputedStyle(el!).opacity !== '0') blocked.push({ x: r.left, y: r.top, w: r.width, h: r.height, weight: 4 });
@@ -93,9 +93,9 @@ function autoPlace(self: HTMLElement, w: number, hgt: number) {
   for (let x = 16; x + w <= W - 16; x += 24) xs.push(x);
   xs.sort((a, b) => Math.min(a, W - a - w) - Math.min(b, W - b - w));
   const ys: number[] = [];
-  for (let y = 66; y + hgt <= H - 12; y += 24) ys.push(y);
+  for (let y = 12; y + hgt <= H - 12; y += 24) ys.push(y);
   if (!xs.length) xs.push(16);
-  if (!ys.length) ys.push(66);
+  if (!ys.length) ys.push(12);
 
   let best = { x: xs[0], y: ys[0], cost: Infinity };
   for (const y of ys) {
@@ -131,8 +131,8 @@ function renderBody(p: Panel) {
       break;
     case 'code': {
       b.innerHTML = `<pre class="code"><code>${esc(s.content)}</code></pre>`;
-      const copy = h('button', { class: 'chip copy', 'data-hit': true }, iconEl('copy', 11), ' COPY');
-      copy.onclick = () => navigator.clipboard.writeText(s.content ?? '').then(() => (copy.textContent = 'COPIED'));
+      const copy = h('button', { class: 'chip copy', 'data-hit': true }, iconEl('copy', 11), ' Copy');
+      copy.onclick = () => navigator.clipboard.writeText(s.content ?? '').then(() => (copy.textContent = 'Copied'));
       b.prepend(copy);
       break;
     }
@@ -191,8 +191,8 @@ function renderBody(p: Panel) {
 function wrapVisual(html: string) {
   if (/<html[\s>]/i.test(html)) return html;
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;height:100%;background:transparent;color:#fff1dc;font:13px "Segoe UI",system-ui,sans-serif;overflow:auto}
-*{box-sizing:border-box}::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:#ffc23d55}
+html,body{margin:0;height:100%;background:transparent;color:#e6e7ea;font:13px "Segoe UI",system-ui,sans-serif;overflow:auto}
+*{box-sizing:border-box}::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:#ffffff33}
 </style></head><body>${html}</body></html>`;
 }
 

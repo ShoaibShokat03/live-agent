@@ -1,6 +1,6 @@
 # J.A.R.V.I.S — Gemini Live desktop agent
 
-A voice-first AI agent for **Windows and macOS** with a transparent sci-fi HUD, in the spirit of JARVIS and FRIDAY. You talk to it, and it answers in real time through **Gemini Live**. It has **80+ tools**:
+A voice-first AI agent for **Windows and macOS** with a small, plain control bar, in the spirit of JARVIS and FRIDAY. You talk to it, and it answers in real time through **Gemini Live**. It has **80+ tools**:
 
 - Finishes multi-step tasks on its own, with a live checklist on the HUD.
 - Drives its own browser: fills forms, clicks, scrolls, navigates.
@@ -18,7 +18,7 @@ A voice-first AI agent for **Windows and macOS** with a transparent sci-fi HUD, 
 | Runtime | **Electron 44 + TypeScript (Node 22)** | One runtime gives a transparent, always-on-top, click-through overlay plus full OS access. No Python. |
 | AI | **Gemini Live** via `@google/genai` (`gemini-3.8-live`) | Native audio-to-audio over WebSocket, with built-in VAD, barge-in, transcription, tool calling and Google Search. |
 | Native control | **koffi** FFI: `user32.dll` on Windows, CoreGraphics on macOS | Calls the OS directly in microseconds, with no `node-gyp` build step. On macOS, windows, UI elements and browser tabs go through System Events and AppleScript. |
-| UI | Vanilla TS + Canvas, no framework | Small bundle and no virtual-DOM overhead. The orb and charts run at 60 fps on modest hardware. |
+| UI | Vanilla TS + Canvas, no framework | Small bundle and no virtual-DOM overhead. The idle screen costs almost no processor time. |
 | Build | esbuild | Full build in under 1 s. |
 
 ## Install (Windows)
@@ -74,7 +74,7 @@ npm run selftest
 
 | Action | Default hotkey (fallback if taken) |
 |---|---|
-| Talk (toggle mic) | `Ctrl+Alt+Space` → `Ctrl+Shift+Space` → `Alt+Shift+J`, or click the orb |
+| Talk (toggle mic) | `Ctrl+Alt+Space` → `Ctrl+Shift+Space` → `Alt+Shift+J`, or click the dot |
 | Show/hide HUD | `Ctrl+Alt+J` → `Alt+Shift+H` |
 | Stream screen (vision) | `Ctrl+Alt+V` → `Alt+Shift+V` |
 
@@ -114,7 +114,7 @@ Example prompts:
 - **Senses.** Webcam vision, face recognition (face-api on WebGL, 128-d descriptors), and speaker recognition (3D-Speaker CAM++, 28 MB, about 0.1 s per sentence, plus a man/woman hint). All of it runs on this PC. Face and voice data are encrypted with Windows data protection.
 - **Coordinates.** Everything uses Gemini's native **0–1000 normalized grid**. It is converted to physical pixels with DPI scaling, so clicks land correctly at any resolution.
 - **Long sessions.** Session-resumption handles, context-window compression and `goAway` handling hop to new connections seamlessly. Reconnects use exponential backoff, and auth/config errors stop the retries.
-- **Latency.** Mic chunks are 32 ms, the VAD is tuned aggressively (450 ms silence), playback uses a 30 ms jitter buffer, and barge-in flushes audio instantly. The `RESPONSE` field in the top bar shows measured voice-to-voice latency.
+- **Latency.** Mic chunks are 32 ms, the VAD is tuned aggressively (450 ms silence), playback uses a 30 ms jitter buffer, and barge-in flushes audio instantly. The `RESPONSE` value under ⋯ on the bar shows measured voice-to-voice latency.
 
 ### Tools
 
@@ -125,7 +125,7 @@ Example prompts:
 **Senses:** `camera_control`, `identify_people`, `enroll_face`, `enroll_voice`, `who_is_speaking`, `list_people`, `forget_person`⚠.
 **Built in:** Google Search.
 
-⚠ = requires approval in the HUD (set `AUTO_APPROVE=true` to skip, which is not recommended).
+⚠ = requires approval in the HUD Locking the screen and a short list of read-only commands never ask. (Set `AUTO_APPROVE=true` to skip, which is not recommended).
 
 ### Adding a tool
 
@@ -171,6 +171,14 @@ JARVIS finds it, starts Ollama if needed and picks the best model by itself.
 - **Automatic** (default): Gemini Live when there is a key and internet, otherwise the local model. It switches by itself if Gemini drops out, and back again later.
 - **Gemini only** / **Offline only**: choose in Settings → AI engine.
 - Everyday commands ("open chrome", "volume up", "chrome kholo", "timer 5 minutes") run instantly without any model.
+
+### What makes it quick
+
+- **Several steps at once.** Plain requests such as "open Notepad and type hello" run without the AI model. For others the model plans all the sure steps together.
+- **A head start.** In "open Chrome and ...", Chrome opens while you are still talking. Only programs and websites start early.
+- **Buttons are known in advance.** The list of buttons on screen is refreshed as you speak and after each action.
+- **Learned tasks.** A task that worked is repeated without the model when you ask for it again. See them in Settings → Memory. Say "no, that's wrong" to drop the last one.
+- **Pauses don't cut you off.** If the last word shows that the sentence isn't finished ("and", "اور"), it waits about 1.5 seconds.
 
 ## Memory and knowledge
 

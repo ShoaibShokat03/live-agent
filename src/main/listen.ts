@@ -130,7 +130,10 @@ export async function hear(pcm: Int16Array, id: number, final: boolean, englishC
   const job = line.then(() => (final && id < newest - 1 ? { text: '', lang: before } : listen(pcm, id, final, englishConf))); // far behind: people have moved on
   line = job.catch(() => {});
   try {
-    return await job;
+    const heard = await job;
+    // In a pause: the Urdu words so far, so that a first clear command can start already.
+    if (!final && talk.id === id && (talk.lang ?? before) === 'ur') return { text: [...talk.parts, talk.draft].filter(Boolean).join(' '), lang: 'ur' };
+    return heard;
   } finally {
     busy--;
   }
@@ -152,7 +155,8 @@ async function listen(pcm: Int16Array, id: number, final: boolean, englishConf: 
   };
   const whole = () => [...talk.parts, talk.draft].filter(Boolean).join(' ');
   const answer = (text: string, lang: 'en' | 'ur', how: string): Heard => {
-    if (MADE_UP.test(text) || looping(text)) text = '';
+    text = text.replace(/[[(*♪][^\])*♪]*[\])*♪]?/g, ' ').replace(/\s+/g, ' ').trim(); // "[BLANK_AUDIO]", "(phone ringing)": sounds, not words
+    if (!/[\p{L}\p{N}]/u.test(text) || MADE_UP.test(text) || looping(text)) text = '';
     if (text) before = lang;
     log('info', 'listen', `${lang === 'ur' ? 'Urdu' : 'English'} ${how}: ${(samples.length / RATE).toFixed(1)} s of sound in ${Date.now() - t0} ms`);
     return { text, lang };

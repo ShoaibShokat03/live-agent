@@ -27,6 +27,26 @@ export interface DispatcherHooks {
   onBusy: (busy: boolean) => void;
 }
 
+/** Only looks something up or locks the screen: nothing to ask permission for. One plain command, no joining, no variables, no file contents. */
+export function harmless(name: string, args: Record<string, unknown>): boolean {
+  if (name === 'system_power') return args.action === 'lock' || args.action === 'cancel';
+  if (name !== 'run_command') return false;
+  const c = String(args.command ?? '').trim();
+  return /^(Get-(Date|Process|Service|ComputerInfo|Volume|Disk|NetAdapter|NetIPAddress|HotFix|Printer|TimeZone|Uptime)( -\w+)*|hostname|whoami|ipconfig|systeminfo|tasklist|ver)$/i.test(c);
+}
+
+/** The question in plain words, and the exact details under it. */
+export function question(name: string, args: Record<string, unknown>): [string, string] {
+  const all = JSON.stringify(args, null, 2).slice(0, 1500);
+  switch (name) {
+    case 'run_command': return ['Run this command on your PC?', String(args.command ?? '')];
+    case 'delete_path': return ['Move this to the Recycle Bin?', String(args.path ?? '')];
+    case 'write_file': return ['Save this file?', `${args.path}\n\n${String(args.content ?? '').slice(0, 1200)}`];
+    case 'system_power': return [`${{ restart: 'Restart', shutdown: 'Shut down', sleep: 'Put to sleep', hibernate: 'Hibernate', sign_out: 'Sign out of' }[String(args.action)] ?? args.action} this PC?`, ''];
+    default: return [`Allow "${name.replace(/_/g, ' ')}"?`, all];
+  }
+}
+
 /**
  * Unified tool router. Every call — main-process (OS) or renderer (HUD) — goes through
  * the same pipeline: lookup → validate → confirm (if dangerous) → execute → log → respond.
@@ -103,8 +123,8 @@ export class Dispatcher {
     const spec = this.specs.get(name);
     if (!spec) return { ok: false, error: `Unknown tool "${name}"`, ms: 0 };
 
-    if (spec.confirm && !this.hooks.autoApprove()) {
-      const ok = await confirmAction(name.replace(/_/g, ' ').toUpperCase(), JSON.stringify(args, null, 2).slice(0, 1500));
+    if (spec.confirm && !harmless(name, args) && !this.hooks.autoApprove()) {
+      const ok = await confirmAction(...question(name, args));
       if (!ok) return { ok: false, error: 'The user denied permission for this action.', ms: 0 };
     }
 

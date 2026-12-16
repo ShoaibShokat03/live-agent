@@ -27,6 +27,8 @@ import { connectMcp, disconnectMcp, mcpFile, mcpStatus } from './mcp';
 import { closeBrowser } from './browser';
 import { desktopSummary, recentActivity, startDesktopWatch } from './desktop-watch';
 import { addTurn, recentTurns } from './history';
+import { readAhead } from './on-screen';
+import { onScreen } from './tools/smart';
 import { installCrashLogging, log, logDir, readLogs } from './logger';
 import { uia } from './native/uia';
 import { readScreen } from './native/ocr';
@@ -431,9 +433,11 @@ ipcMain.handle('voice:prepare', async (_e, lang: string, gender: string) => void
   ipcMain.handle('memory:forget', (_e, id: string) => forget(String(id)));
   ipcMain.handle('memory:relevant', (_e, text: string) => relevant(String(text)));
   ipcMain.handle('net:online', () => isOnline());
+  ipcMain.handle('screen:has', (_e, name: string) => onScreen(String(name)));
+  ipcMain.on('screen:readAhead', () => readAhead());
   ipcMain.handle('apps:match', (_e, name: string) => matchApp(String(name)));
   ipcMain.handle('local:detect', (_e, start?: boolean) => detectLocal(start !== false));
-  ipcMain.handle('local:chat', (_e, id: string, req) => localChat(id, req, (text) => win?.webContents.send('fx', { type: 'local-text', id, text })));
+  ipcMain.handle('local:chat', (_e, id: string, req) => localChat(id, req, (text) => win?.webContents.send('fx', { type: 'local-text', id, text }), (call) => win?.webContents.send('fx', { type: 'local-call', id, call })));
   ipcMain.on('local:abort', (_e, id: string) => abortChat(id));
   ipcMain.on('local:active', (_e, on: boolean) => setOffline(!!on));
   ipcMain.handle('visual:put', (_e, id: string, html: string) => {

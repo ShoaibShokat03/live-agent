@@ -10,7 +10,7 @@ export interface ChartData {
   max?: number;
 }
 
-export const PALETTE = ['#ffc23d', '#ff3b3b', '#ff8a3d', '#fff1dc', '#c4161c', '#ffe08a', '#ff6f91'];
+export const PALETTE = ['#7c9fd9', '#c9a15f', '#7fb08a', '#cf6a6a', '#9d8fc4', '#6fa9b5', '#b0b4bd'];
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -71,7 +71,7 @@ export class Chart {
     const g = this.ctx;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    g.font = '11px "JetBrains Mono", monospace';
+    g.font = '11px "Segoe UI", sans-serif';
     const t = this.data.type;
     if (t === 'donut') this.donut(g, w, h);
     else if (t === 'gauge') this.gauge(g, w, h);
@@ -108,10 +108,10 @@ export class Chart {
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
     const X = (i: number) => pad.l + (labels.length <= 1 ? pw / 2 : (i / (labels.length - 1)) * pw);
     const Y = (v: number) => pad.t + ph - ((v - min) / (max - min)) * ph * this.progress;
-    const dim = css('--dim') || 'rgba(255, 194, 61, .35)';
+    const dim = css('--dim') || 'rgba(255, 255, 255, .35)';
 
     // grid
-    g.strokeStyle = 'rgba(255, 194, 61, 0.08)';
+    g.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     g.fillStyle = dim;
     g.lineWidth = 1;
     for (let i = 0; i <= 4; i++) {
@@ -174,10 +174,7 @@ export class Chart {
         s.values.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v))));
         g.strokeStyle = col;
         g.lineWidth = 2;
-        g.shadowColor = col;
-        g.shadowBlur = 8;
         g.stroke();
-        g.shadowBlur = 0;
         if (type === 'area' || series.length === 1) {
           g.lineTo(X(s.values.length - 1), Y(min));
           g.lineTo(X(0), Y(min));
@@ -209,7 +206,7 @@ export class Chart {
       const rows = series.map((s) => `${s.name}: ${this.fmt(s.values[hoverIdx] ?? 0)}`);
       const tw = Math.max(...rows.map((r) => g.measureText(r).width), g.measureText(labels[hoverIdx]).width) + 16;
       const tx = Math.min(x + 10, w - tw - 4);
-      g.fillStyle = 'rgba(20, 3, 3, 0.92)';
+      g.fillStyle = '#212327';
       g.strokeStyle = PALETTE[0];
       g.fillRect(tx, pad.t, tw, 18 + rows.length * 15);
       g.strokeRect(tx, pad.t, tw, 18 + rows.length * 15);
@@ -236,23 +233,20 @@ export class Chart {
       g.arc(cx, cy, r, a + 0.02, a + sweep - 0.02);
       g.strokeStyle = PALETTE[i % PALETTE.length];
       g.lineWidth = r * 0.28;
-      g.shadowColor = g.strokeStyle;
-      g.shadowBlur = 10;
       g.stroke();
-      g.shadowBlur = 0;
       a += sweep;
     });
     g.fillStyle = '#fff';
     g.textAlign = 'center';
-    g.font = '600 18px Orbitron, sans-serif';
+    g.font = '600 14px "Segoe UI", sans-serif';
     g.fillText(this.fmt(total), cx, cy + 6);
-    g.font = '11px "JetBrains Mono", monospace';
+    g.font = '11px "Segoe UI", sans-serif';
     g.textAlign = 'left';
     this.data.labels.forEach((l, i) => {
       const y = cy - (this.data.labels.length * 18) / 2 + i * 18 + 10;
       g.fillStyle = PALETTE[i % PALETTE.length];
       g.fillRect(w - legendW, y - 8, 8, 8);
-      g.fillStyle = '#fff1dc';
+      g.fillStyle = '#e6e7ea';
       g.fillText(`${String(l).slice(0, 12)} ${Math.round(((vals[i] ?? 0) / total) * 100)}%`, w - legendW + 14, y);
     });
   }
@@ -265,26 +259,23 @@ export class Chart {
     const a0 = Math.PI * 0.8, a1 = Math.PI * 2.2;
     g.lineCap = 'round';
     g.lineWidth = 12;
-    g.strokeStyle = 'rgba(255, 194, 61, 0.1)';
+    g.strokeStyle = 'rgba(255, 255, 255, 0.1)';
     g.beginPath();
     g.arc(cx, cy, r, a0, a1);
     g.stroke();
     const k = Math.min(1, Math.max(0, v / max)) * this.progress;
-    const col = k > 0.85 ? '#ff2d55' : k > 0.65 ? '#ff8a3d' : '#ffc23d';
+    const col = k > 0.85 ? '#cf6a6a' : k > 0.65 ? '#c9a15f' : '#7c9fd9';
     g.strokeStyle = col;
-    g.shadowColor = col;
-    g.shadowBlur = 14;
     g.beginPath();
     g.arc(cx, cy, r, a0, a0 + (a1 - a0) * k);
     g.stroke();
-    g.shadowBlur = 0;
     g.lineCap = 'butt';
     g.fillStyle = '#fff';
     g.textAlign = 'center';
-    g.font = `600 ${Math.round(r * 0.38)}px Orbitron, sans-serif`;
+    g.font = `600 ${Math.round(r * 0.38)}px "Segoe UI", sans-serif`;
     g.fillText(this.fmt(+(v * this.progress).toFixed(1)), cx, cy + 4);
-    g.font = '11px "JetBrains Mono", monospace';
-    g.fillStyle = '#ffd98a';
+    g.font = '11px "Segoe UI", sans-serif';
+    g.fillStyle = '#e6e7ea';
     g.fillText(this.data.labels[0] ?? '', cx, cy + r * 0.35);
   }
 
@@ -296,7 +287,7 @@ export class Chart {
     const r = Math.min(w, h) / 2 - 28;
     const cx = w / 2, cy = h / 2;
     const P = (i: number, k: number) => [cx + Math.cos(-Math.PI / 2 + (i / n) * Math.PI * 2) * r * k, cy + Math.sin(-Math.PI / 2 + (i / n) * Math.PI * 2) * r * k];
-    g.strokeStyle = 'rgba(255, 194, 61, 0.12)';
+    g.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     for (let ring = 1; ring <= 4; ring++) {
       g.beginPath();
       for (let i = 0; i <= n; i++) {
@@ -305,7 +296,7 @@ export class Chart {
       }
       g.stroke();
     }
-    g.fillStyle = '#ffd98a';
+    g.fillStyle = '#e6e7ea';
     g.textAlign = 'center';
     labels.forEach((l, i) => {
       const [x, y] = P(i, 1.14);

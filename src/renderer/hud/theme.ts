@@ -1,13 +1,14 @@
-/** Named accent colors shared by panels, marks and the HUD theme switch. Default: gold. */
+/** Named accent colors shared by panels, marks and the HUD theme switch. Quiet shades; default: blue. */
 export const ACCENTS = {
-  gold: '#ffc23d',
-  red: '#ff3b3b',
-  orange: '#ff8a3d',
-  crimson: '#c4161c',
-  cyan: '#00e5ff',
-  green: '#69f0ae',
-  violet: '#b388ff',
-  white: '#fff6e6',
+  blue: '#7c9fd9',
+  gold: '#c9a15f',
+  red: '#cf6a6a',
+  orange: '#c98a5f',
+  crimson: '#a65252',
+  cyan: '#6fa9b5',
+  green: '#7fb08a',
+  violet: '#9d8fc4',
+  white: '#d5d7db',
 } as const;
 
 export type AccentName = keyof typeof ACCENTS;

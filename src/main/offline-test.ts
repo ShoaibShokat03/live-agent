@@ -39,6 +39,54 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     const { captureScreen } = await import('./vision');
     fs.writeFileSync(path.join(dir, name), (await captureScreen(1366, false)).image.toJPEG(80));
   };
+  if (process.env.JARVIS_TEST_ONLY === 'ui') {
+    while (!(await hudJs('window.__assistant?.().ready'))) await sleep(500);
+    await sleep(7000);
+    const click = (id: string) => hudJs(`document.querySelector('${id}').click()`);
+    await shot('ui-bar.jpg');
+    await click('#btn-more');
+    await hudJs(`document.body.classList.add('typing')`);
+    await sleep(400);
+    await shot('ui-more.jpg');
+    await click('#btn-more');
+    await hudJs(`document.body.classList.remove('typing');void window.__hudDemo()`);
+    await hudJs(`document.body.classList.remove('log-hidden')`);
+    await sleep(2500);
+    await shot('ui-panels.jpg');
+    await click('#btn-clear');
+    await hudJs(`document.body.classList.add('log-hidden');document.querySelectorAll('#fx>*,#toasts>*').forEach(e=>e.remove());void window.__askBox('run_command',{command:'Remove-Item C:\\\\temp\\\\old.txt'})`);
+    await sleep(700);
+    await shot('ui-confirm.jpg');
+    await hudJs(`document.querySelector('.confirm .deny').click()`);
+    await click('#btn-settings');
+    await sleep(1200);
+    await shot('ui-settings.jpg');
+    await hudJs(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.querySelector('.settings .deny')?.click()`);
+    await sleep(800);
+    await click('#btn-mini');
+    await sleep(500);
+    await shot('ui-mini.jpg');
+    await click('#orb');
+    ok('dot brings the bar back', !(await hudJs(`document.body.classList.contains('mini')`)));
+    const want = (q: string, tool: string, args: string) => hudJs(`window.__quick(${JSON.stringify(q)})`).then((r) => ok(`"${q}"`, r?.call?.name === tool && JSON.stringify(r.call.args).includes(args), JSON.stringify(r)));
+    await want('turn off the Wi-Fi', 'switch_device', '"wifi","value":"off"');
+    await want('Please, off the Wi-Fi.', 'switch_device', '"wifi","value":"off"');
+    await want('wifi band karo', 'switch_device', '"wifi","value":"off"');
+    await want('وائی فائی بند کر دو', 'switch_device', '"wifi","value":"off"');
+    await want('وائی فائی آن کرو', 'switch_device', '"wifi","value":"on"');
+    await want('turn bluetooth on', 'switch_device', '"bluetooth","value":"on"');
+    await want('brightness 60 percent', 'switch_device', '"60"');
+    await want('lock the pc', 'system_power', 'lock');
+    await want('براؤزر اوپن کر کے یوٹیوب اوپن کرو', 'open_url', 'youtube');
+    await want('open the browser and open youtube', 'open_url', 'youtube');
+    for (const q of ['I do not need bluetooth any more, could you turn it off for me please?', 'turn bluetooth on', 'Turn off the lights in my living room.', 'What is the capital of Spain?']) {
+      const a = await hudJs(`window.__ask(${JSON.stringify(q)})`);
+      say(`      ${q} -> ${JSON.stringify({ ms: a.ms, tools: a.tools, said: a.text })}`);
+      await sleep(1500);
+    }
+    say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
+    return app.exit(failed ? 1 : 0);
+  }
   if (process.env.JARVIS_TEST_ONLY === 'voice') {
     // Only how fast spoken sentences are understood and answered, counted from the last word.
     while (!(await hudJs('window.__assistant?.().ready'))) await sleep(500);
@@ -92,7 +140,7 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     await hudJs(`document.querySelector('#btn-settings').click()`);
     await sleep(1500);
     const seen = await hudJs(`(()=>{const b=[...document.querySelectorAll('.settings .btn.approve')].at(-1),r=b.getBoundingClientRect(),c=document.querySelector('.settings').getBoundingClientRect();return{text:b.textContent,top:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b,bottom:Math.round(r.bottom),screen:innerHeight,full:c.width===innerWidth&&c.height===innerHeight}})()`);
-    ok('settings fill the screen, Save visible', seen.top && seen.full && seen.bottom <= seen.screen && seen.text === 'SAVE', seen);
+    ok('settings fill the screen, Save visible', seen.top && seen.full && seen.bottom <= seen.screen && seen.text === 'Save', seen);
     for (let i = 0; i < 6; i++) {
       await hudJs(`document.querySelectorAll('.set-tab')[${i}].click()`);
       await sleep(350);
@@ -198,6 +246,105 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     say(`model ready after ${Math.round((Date.now() - t1) / 1000)} s`);
     const tool = (name: string, args: unknown) => execute(name, args, ctx);
 
+    if (process.env.JARVIS_TEST_ONLY === 'fast') {
+      const { execSync } = await import('node:child_process');
+      const pids = () => new Set((execSync('tasklist /fo csv /nh').toString().match(/"(?:notepad|Calculator\w*|calc)\.exe","(\d+)/gi) ?? []).map((l) => l.match(/(\d+)$/)![1]));
+      const mine = pids();
+      const plan = (q: string) => hudJs(`window.__plan(${JSON.stringify(q)})`);
+      const steps = async (q: string, want: string | null) => {
+        const p = await plan(q);
+        const got = p ? (p.complete ? '' : '~') + p.steps.map((s: any) => `${s.name}:${Object.values(s.args).join('/')}`).join(' > ') : null;
+        ok(`plan: ${q.slice(0, 60)}`, want === null ? got === null : !!got && new RegExp(want, 'i').test(got), got);
+      };
+      await steps('open notepad and type hello team', '^open_app:.*> type_text:hello team$');
+      await steps('Open YouTube and search for lofi music', '^open_url:.*results\\?search_query=lofi%20music$');
+      await steps('open chrome, go to youtube and search cats', '^open_app:.*chrome > open_url:.*search_query=cats$');
+      await steps('search youtube for naats', '^open_url:.*search_query=naats$');
+      await steps('notepad kholo aur calculator kholo', '^open_app:.* > open_app:');
+      await steps('نوٹ پیڈ کھولو اور یوٹیوب کھولو', '^open_app:.* > open_url:');
+      await steps('open notepad and calculator', '^open_app:.* > open_app:');
+      await steps('open notepad and write a poem about rain', '^~open_app:[^>]*$');
+      await steps('turn the volume up and press ctrl s', '^media_control:volume_up > press_keys:ctrl\\+s$');
+      for (const q of ['What is the difference between salt and pepper?', 'Remember that I like tea and coffee', 'type a letter to my boss', 'search for my tax files', 'delete notepad and open chrome', 'Tell me about cats and dogs', 'do not open chrome']) await steps(q, null);
+      const say1 = async (q: string) => {
+        guard.begin();
+        const a: any = await hudJs(`window.__ask(${JSON.stringify(q)})`);
+        return a;
+      };
+      const form = () => js(`[document.getElementById('name').value, document.getElementById('city').value, log.join()].join('|')`);
+      const reset = () => js(`(()=>{for(const i of ['name','city'])document.getElementById(i).value='';log.length=0;return 1})()`);
+      // ---- buttons known in advance ----
+      await front();
+      guard.begin();
+      for (const ready of [false, true]) {
+        if (ready) {
+          await hudJs('hud.readAhead()');
+          await sleep(2500);
+        }
+        const r = await tool('click_text', { target: 'Save draft' });
+        ok(`click, list ${ready ? 'ready' : 'not ready'}`, r.ok, { ms: r.ms, ...(r.result as any), error: r.error });
+        await js(`document.getElementById('save').textContent='Save draft'`);
+        await sleep(6000);
+      }
+      // ---- several steps, no model ----
+      await front();
+      await reset();
+      let a = await say1('In the Full name box type Ali Khan, in the City box type Lahore, then click Save draft');
+      ok('three steps really happened', /Ali Khan\|Lahore\|save/.test(await form()), { ms: a.ms, tools: a.tools.join(), said: a.text, form: await form() });
+      await js(`document.getElementById('save').textContent='Save draft'`);
+      a = await say1('open notepad and type hello team');
+      await sleep(600);
+      let seen = await tool('read_screen', {});
+      ok('waits for the program, then types', /hello team/.test(JSON.stringify(seen.result)), { ms: a.ms, tools: a.tools.join(), window: (seen.result as any)?.window });
+      // ---- the model plans ----
+      await front();
+      await reset();
+      const loose = 'Please fill the form with the name Sana Malik and the city Multan, then save the draft';
+      a = await say1(loose);
+      ok('the model does three steps', /Sana Malik\|Multan\|save/.test(await form()), { ms: a.ms, tools: a.tools.join(), said: a.text, form: await form() });
+      say(`      remembered: ${JSON.stringify(await hudJs('Object.keys(window.__routines.all())'))}`);
+      await js(`document.getElementById('save').textContent='Save draft'`);
+      await front();
+      await reset();
+      a = await say1(loose);
+      ok('and repeats it without thinking', /Sana Malik\|Multan\|save/.test(await form()) && a.ms < 8000, { ms: a.ms, tools: a.tools.join(), said: a.text, form: await form() });
+      await say1("No, that's wrong");
+      ok('forgets it when told it was wrong', !(await hudJs(`Object.keys(window.__routines.all()).length`)));
+      await sleep(3000);
+      a = await say1('open notepad and write a poem about rain');
+      await sleep(600);
+      seen = await tool('read_screen', {});
+      ok('opens first, the model does the rest', a.tools[0] === 'open_app' && a.tools.includes('type_text') && /rain/i.test(JSON.stringify(seen.result)), { ms: a.ms, tools: a.tools.join(), said: a.text, seen: JSON.stringify(seen.result).slice(0, 300) });
+      a = await say1('What is the difference between salt and pepper?');
+      ok('questions still get answers', !a.tools.length && a.text.length > 20, { ms: a.ms, said: a.text });
+      // ---- starting while the user speaks ----
+      await hudJs('hud.voice.ears()').catch(() => {});
+      await sleep(8000);
+      for (const f of (process.env.JARVIS_TEST_WAVS ?? '').split(';').filter(Boolean)) {
+        const pcm = fs.readFileSync(f).subarray(44);
+        const t0 = Date.now();
+        let firstAt = 0;
+        const n0 = pids().size;
+        const watch = setInterval(() => (firstAt ||= pids().size > n0 ? Date.now() - t0 : 0), 250);
+        a = await hudJs(`window.__hear(${JSON.stringify(pcm.toString('base64'))})`);
+        await sleep(2500);
+        clearInterval(watch);
+        ok(`spoken: ${path.basename(f)}`, a.tools.length > 1 && a.tools.every((x: string) => x === 'open_app'), { speech_ended_ms: Math.round(500 + (pcm.length / 1024) * 28), first_program_running_ms: firstAt, all_done_ms: a.ms, heard: a.heard, tools: a.tools.join() });
+      }
+      // A pause in the middle must not cut the sentence in two.
+      const wait = `(async()=>{const part=async(t)=>{const a=await hud.voice.say(t,'ur','male',1);const n=Math.floor(a.samples.length*16000/a.rate);return Int16Array.from({length:n},(_,i)=>a.samples[Math.floor(i*a.rate/16000)]*32767)};await hud.voice.prepare('ur','male');const x=await part('نوٹ پیڈ کھولو اور'),y=await part('کیلکولیٹر کھولو');const z=new Int16Array(x.length+16000+y.length);z.set(x);for(let i=0;i<16000;i++)z[x.length+i]=(Math.random()-.5)*40;z.set(y,x.length+16000);const b=new Uint8Array(z.buffer);let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)})()`;
+      const urduPause = await hudJs(wait);
+      for (const round of [1, 2]) {
+        a = await hudJs(`window.__hear(${JSON.stringify(urduPause)})`);
+        ok(`Urdu with a 1 s pause, round ${round}`, a.tools.length === 2 && a.tools.every((x: string) => x === 'open_app'), { speech_ended_ms: Math.round(500 + (Buffer.from(urduPause, 'base64').length / 1024) * 28), all_done_ms: a.ms, heard: a.heard, tools: a.tools.join(), said: a.text });
+        await sleep(4000);
+      }
+      for (const p of pids()) if (!mine.has(p)) try { execSync(`taskkill /f /pid ${p}`); } catch {}
+      say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
+      page.kill();
+      server.close();
+      return app.exit(failed ? 1 : 0);
+    }
     // ---- pure logic ----
     ok('name matching', nameScore('save', 'Save') > nameScore('save', 'Save as') && nameScore('save', 'Save as') > 60 && nameScore('save', 'Open') === 0 && parseTarget('the Save button').text === 'save');
     ok('risk words', riskOf('Send') === 'risky' && riskOf('Buy now') === 'money' && riskOf('Save') === null);

@@ -6,10 +6,13 @@
 import { log } from '../logger';
 import { toNormalized, toPhysical } from '../coords';
 import { guard } from '../guard';
+import { actOn } from '../native/uia';
 import { liveRect, scanElements, setElementText, type Element } from '../native/elements';
 import { ocrLines, readScreen } from '../native/ocr';
+import { paste } from '../native/paste';
 import { chord, click, glide, isWindows, sleep } from '../native/win32';
 import { isOffline, locate } from '../vision';
+import { readyList, stillLoading } from '../on-screen';
 import { obj, type ToolContext, type ToolDef } from './registry';
 import { beforeClick } from './review';
 import { resolveTarget } from './ui';
@@ -64,7 +67,11 @@ export async function findTarget(target: string, opts: { field?: boolean; nth?: 
     helperFailed = false;
     const f = await lookFor(target, opts);
     if (f) warmedUp = true;
-    if (f || look === 3 || (warmedUp && !helperFailed)) {
+    if (!f && look < 14 && !helperFailed && stillLoading()) {
+      await sleep(450); // the page or program was opened a moment ago
+      continue;
+    }
+    if (f || look >= 3 || (warmedUp && !helperFailed)) {
       warmedUp = true;
       return f;
     }
@@ -72,15 +79,28 @@ export async function findTarget(target: string, opts: { field?: boolean; nth?: 
   }
 }
 
-async function lookFor(target: string, opts: { field?: boolean; nth?: number; vision?: boolean }): Promise<Found | null> {
+const stillThere = async (e: Element) => {
+  const r = await actOn(e.i, 'rect').catch(() => null);
+  return !!r && r.w > 0 && !r.off;
+};
+
+/** The exact name of a button, link or field in the window in front, or null. Fast: no screenshot, no AI. */
+export async function onScreen(target: string): Promise<string | null> {
+  if (!isWindows) return null;
+  const f = await lookFor(target, { accessibleOnly: true }).catch(() => null);
+  return f && nameScore(parseTarget(target).text, f.label) >= 78 ? f.label : null;
+}
+
+async function lookFor(target: string, opts: { field?: boolean; nth?: number; vision?: boolean; accessibleOnly?: boolean }): Promise<Found | null> {
   const nth = Math.max(1, opts.nth ?? 1);
   const region = Object.keys(REGION).find((r) => target.toLowerCase().includes(r));
   const spoken = region ? target.toLowerCase().replace(region, ' ').replace(/\b(in|on|from|at)\b/g, ' ') : target;
   const { text, roles } = parseTarget(spoken);
   const win = await resolveTarget(clean(target) === 'start' ? 'taskbar' : region ? REGION[region] : 'foreground').catch(() => null);
 
-  if (win) {
-    const els = await scanElements(win.hwnd, 900, true).catch(failed('Reading the window') as unknown as () => Element[]);
+  for (const fresh of win ? [false, true] : []) {
+    const els = fresh ? await scanElements(win!.hwnd, 900, true).catch(failed('Reading the window') as unknown as () => Element[]) : nth === 1 && win!.hwnd ? await readyList(win!.hwnd, win!.title) : null;
+    if (!els) continue;
     const ranked = els
       .filter((e) => e.en && e.w > 2 && e.h > 2)
       .map((e) => {
@@ -100,9 +120,12 @@ async function lookFor(target: string, opts: { field?: boolean; nth?: number; vi
     }
     const top = best.filter((r) => r.s >= (best[0]?.s ?? 0) - 3);
     const hit = (nth > 1 ? best : top)[nth - 1];
+    // The list read ahead of time is good enough for a clear match that is still there.
+    if (!fresh && !(hit && hit.s >= 88 && (await stillThere(hit.e)))) continue;
     if (hit) return { label: hit.e.n || hit.e.t, via: 'accessibility', x: hit.e.x, y: hit.e.y, w: hit.e.w, h: hit.e.h, el: hit.e, others: Math.max(0, top.length - 1) };
   }
 
+  if (opts.accessibleOnly) return null;
   if (isWindows && text && !opts.field) {
     const size = text.split(' ').length;
     const hits: { s: number; label: string; x: number; y: number; w: number; h: number }[] = [];
@@ -176,11 +199,7 @@ export const smartTools: ToolDef[] = [
       else {
         await clickFound(ctx, f, 'left', 1);
         await sleep(120);
-        const { clipboard } = await import('electron');
-        const saved = await clipboard.readText();
-        await clipboard.writeText(text);
-        await chord('ctrl+v');
-        setTimeout(() => clipboard.writeText(saved), 400);
+        await paste(text);
       }
       ctx.emit('fx', { type: 'type', text });
       if (submit) {

@@ -415,7 +415,7 @@ export async function selfTest(win: BrowserWindow, ctx: ToolContext) {
   {
     const mini = await win.webContents.executeJavaScript(
       `(async () => { document.querySelector('#btn-mini').click(); await new Promise(r => setTimeout(r, 100));
-        const a = document.body.classList.contains('mini'); const exp = getComputedStyle(document.querySelector('#btn-expand')).display;
+        const a = document.body.classList.contains('mini'); const exp = getComputedStyle(document.querySelector('#orb')).display;
         document.querySelector('#orb').click(); await new Promise(r => setTimeout(r, 100));
         return { minimized: a, expandShown: exp !== 'none', restored: !document.body.classList.contains('mini') }; })()`,
     );

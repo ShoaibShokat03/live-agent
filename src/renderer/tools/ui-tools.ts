@@ -114,7 +114,7 @@ export function uiTools(c: HudControls): UiTool[] {
     t({
       name: 'show_visual',
       description:
-        'Render a fully custom INTERACTIVE visual from HTML/CSS/JS in a sandboxed panel: simulations, 3D, diagrams, animations, calculators, maps, mini-apps. Libraries may be loaded from https://cdnjs.cloudflare.com or https://cdn.jsdelivr.net (e.g. three.js, d3, chart.js). Background must stay transparent; use gold (#ffc23d) and red (#ff3b3b) neon styling on dark to match the HUD. Body HTML only is fine.',
+        'Render a fully custom INTERACTIVE visual from HTML/CSS/JS in a sandboxed panel: simulations, 3D, diagrams, animations, calculators, maps, mini-apps. Libraries may be loaded from https://cdnjs.cloudflare.com or https://cdn.jsdelivr.net (e.g. three.js, d3, chart.js). Background must stay transparent; use a plain, compact dark style (text #e6e7ea, accent #7c9fd9, Segoe UI 13px, no glow or neon). Body HTML only is fine.',
       parameters: obj({ ...COMMON, html: { type: 'string' } }, ['title', 'html']),
       run: (a) => show('visual', a),
     }),
@@ -123,7 +123,7 @@ export function uiTools(c: HudControls): UiTool[] {
       description: 'Open the live system telemetry widget (CPU rings, per-core load, RAM, disk, uptime, battery) that updates every second.',
       parameters: obj(BOX),
       run: (a) => {
-        if (!hasPanel('sysmon')) openPanel({ ...a, id: 'sysmon', kind: 'monitor', title: 'SYSTEM TELEMETRY' });
+        if (!hasPanel('sysmon')) openPanel({ ...a, id: 'sysmon', kind: 'monitor', title: 'This PC' });
         else movePanel('sysmon', a);
         return { panel_id: 'sysmon' };
       },

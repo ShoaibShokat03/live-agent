@@ -5,7 +5,7 @@ import { initHitTest } from './hud/hit';
 import { hydrateIcons } from './hud/icons';
 import { openSettings, type SettingsPage } from './hud/settings';
 import { Orb, type OrbState } from './hud/orb';
-import { clearDrawings, confirmAction, denyOpenConfirm, draw, markRegion, review, rippleAt, scanFx, subtitle, subtitleNewUserTurn, subtitleTurnEnd, toast, typingFx } from './hud/overlays';
+import { clearDrawings, confirmAction, denyOpenConfirm, draw, logEnd, logStart, markRegion, review, rippleAt, scanFx, subtitle, subtitleNewUserTurn, subtitleTurnEnd, toast, typingFx } from './hud/overlays';
 import { closeAllPanels, initPanels } from './hud/panels';
 import { accentColor } from './hud/theme';
 import { bufToB64, Mic, Player } from './live/audio';
@@ -16,7 +16,9 @@ import { layoutTools, restoreHudLayout } from './tools/layout-tools';
 import { persona, systemPrompt } from './live/prompt';
 import { LocalClient } from './live/local';
 import { LiveClient, type AssistantClient, type LiveCallbacks, type LiveState } from './live/session';
-import { Dispatcher } from './tools/dispatcher';
+import { Dispatcher, question } from './tools/dispatcher';
+import { quickCommand } from './live/quick';
+import { planFor, routines } from './live/plan';
 import { toDeclarations } from './tools/gemini-schema';
 import { uiTools, type HudControls } from './tools/ui-tools';
 
@@ -46,7 +48,7 @@ const perception = new Perception({
     client?.sendText(`[SYSTEM EVENT] The camera just recognized ${name}. Greet them briefly by name if it fits the moment; otherwise stay silent.`);
   },
   onSpeaker: (m) => {
-    $('#speaker').textContent = m.name ? m.name.toUpperCase() : m.sex ? `${m.sex.toUpperCase()} VOICE` : 'UNKNOWN';
+    $('#speaker').textContent = m.name ? m.name : m.sex ? `${m.sex} voice` : 'unknown';
     $('#speaker').title = m.candidates.map((c) => `${c.name} ${c.score}`).join(', ');
   },
   onCameraChange: (on) => setFlag('btn-camera', on),
@@ -126,11 +128,11 @@ function orbState(): OrbState {
 function statusText(): string {
   switch (liveState) {
     case 'live':
-      return busy ? 'EXECUTING' : thinking ? 'THINKING' : speaking() ? 'SPEAKING' : live ? 'LISTENING' : mic.active ? `ASLEEP · SAY "${persona(cfg).name}"` : 'STANDBY';
-    case 'connecting': return local ? 'LOADING MODEL' : 'CONNECTING';
-    case 'reconnecting': return 'RE-LINKING';
-    case 'error': return 'FAULT';
-    default: return 'OFFLINE';
+      return busy ? 'Working' : thinking ? 'Thinking' : speaking() ? 'Speaking' : live ? 'Listening' : mic.active ? `Say "${persona(cfg).name}"` : 'Mic off';
+    case 'connecting': return local ? 'Loading model' : 'Connecting';
+    case 'reconnecting': return 'Reconnecting';
+    case 'error': return 'Problem';
+    default: return 'Offline';
   }
 }
 
@@ -287,6 +289,12 @@ async function startSession(engine?: LocalInfo | null) {
       subtitleTurnEnd();
       saveTurn();
     },
+    onEarlyTool: (name, args, ok, ms) => {
+      turn.tools.push(name);
+      const id = `early-${Date.now()}`;
+      logStart(id, name, args);
+      logEnd(id, ok, ms);
+    },
     onToolCall: async (calls) => {
       turn.tools.push(...calls.map((c) => c.name ?? ''));
       const responses = await dispatcher.handle(calls);
@@ -340,13 +348,10 @@ function sendTyped(text: string) {
   client.sendText(text);
 }
 
-/** Top-bar name follows the persona: J.A.R.V.I.S, F.R.I.D.A.Y or the custom name. */
+/** The name on the bar follows the persona. */
 function applyBranding() {
-  $('#model').textContent = (local ? `${local.model.name} · OFFLINE` : cfg.model).toUpperCase();
-  const name = persona(cfg).name.toUpperCase();
-  const brand = name.length <= 9 && /^[A-Z]+$/.test(name) ? name.split('').join('.') : name;
-  const el = document.querySelector('#topbar .brand')!;
-  el.lastChild!.textContent = brand;
+  $('#model').textContent = local ? `${local.model.name} (offline)` : cfg.model;
+  $('.brand').textContent = persona(cfg).name;
   document.title = persona(cfg).name;
 }
 
@@ -446,7 +451,8 @@ function modelDownload(e: Extract<AppEvent, { type: 'model-download' }>) {
 function wireUi() {
   $('#btn-mic').onclick = () => setMic(!live);
   $('#orb').onclick = () => (document.body.classList.contains('mini') ? controls.setMini(false) : setMic(!live));
-  $('#btn-expand').onclick = () => controls.setMini(false);
+  $('#btn-more').onclick = () => document.body.classList.toggle('more');
+  $('#more').addEventListener('click', (e) => (e.target as HTMLElement).closest('button') && document.body.classList.remove('more'));
   $('#btn-vision').onclick = () => setVision(!visionTimer);
   $('#btn-camera').onclick = () =>
     perception.cameraOn ? perception.stopCamera() : perception.startCamera(true).catch((e) => toast('Camera unavailable', String(e?.message ?? e), 'error'));
@@ -483,9 +489,9 @@ function wireUi() {
     if (a === 'toggle-vision') setVision(!visionTimer);
     if (a === 'toggle-hud') controls.setMini(false);
   });
-  const stopBtn = h('button', { id: 'stop-task', 'data-hit': true, title: 'Or press Esc twice' }, '■ STOP');
+  const stopBtn = h('button', { id: 'stop-task', 'data-hit': true, title: 'Or press Esc twice' }, 'Stop');
   stopBtn.onclick = () => hud.stopTask();
-  document.body.append(stopBtn);
+  $('#orb').after(stopBtn);
   setInterval(() => stopBtn.classList.toggle('show', busy || (!!local && thinking)), 150);
 
   hud.onFx((e) => {
@@ -533,7 +539,7 @@ function wireUi() {
       return;
     }
     if (e.type === 'voice-model') {
-      $('#speaker').textContent = e.pct >= 100 ? '—' : `MODEL ${e.pct}%`;
+      $('#speaker').textContent = e.pct >= 100 ? '—' : `loading ${e.pct}%`;
       return;
     }
     if (e.type === 'timer') {
@@ -546,7 +552,6 @@ function wireUi() {
   setInterval(() => {
     $('#status').textContent = statusText();
     $('#status').dataset.state = orbState();
-    $('#clock').textContent = new Date().toLocaleTimeString([], { hour12: false });
     if (local && live && speaking()) lastSpeech = Date.now();
     if (live && mic.level > 0.02) lastSpeech = Date.now();
     if (live && Date.now() - lastSpeech > IDLE_MIC_TIMEOUT) {
@@ -628,12 +633,16 @@ const testTurn = (start: () => void) =>
   });
 (window as any).__noise = async (b64: string) => {
   const pcm = new Int16Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
-  for (let i = 0; i < pcm.length + 512 * 30; i += 512) {
+  for (let i = 0; i < pcm.length + 512 * 60; i += 512) {
     const c = i < pcm.length ? pcm.slice(i, i + 512) : new Int16Array(512);
     client?.sendAudio('', c, loudness(c));
     await new Promise((r) => setTimeout(r, 20));
   }
 };
+(window as any).__quick = (text: string) => quickCommand(text).then((q) => q && { call: q.call, control: q.control });
+(window as any).__plan = (text: string) => planFor(text);
+(window as any).__routines = routines;
+(window as any).__askBox = (name: string, args: any) => confirmAction(...question(name, args));
 (window as any).__ask = (text: string) => testTurn(() => sendTyped(text));
 (window as any).__hear = (b64: string) =>
   testTurn(async () => {
@@ -641,7 +650,7 @@ const testTurn = (start: () => void) =>
     await new Promise((r) => setTimeout(r, 500));
     const pcm = new Int16Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
     const silence = new Int16Array(512);
-    for (let i = 0; i < pcm.length + 512 * 30; i += 512) {
+    for (let i = 0; i < pcm.length + 512 * 60; i += 512) {
       const c = i < pcm.length ? pcm.slice(i, i + 512) : silence;
       client?.sendAudio('', c, loudness(c));
       await new Promise((r) => setTimeout(r, 28));

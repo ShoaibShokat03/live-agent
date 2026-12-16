@@ -125,9 +125,9 @@ export class Perception {
     const k = c.width / v.videoWidth;
     g.clearRect(0, 0, c.width, c.height);
     g.lineWidth = 2 * devicePixelRatio;
-    g.font = `${11 * devicePixelRatio}px Orbitron, sans-serif`;
+    g.font = `${11 * devicePixelRatio}px "Segoe UI", sans-serif`;
     for (const f of this.faces) {
-      const color = f.name ? '#ffc23d' : '#ff3b3b';
+      const color = f.name ? '#7c9fd9' : '#c9a15f';
       const x = f.box.x * k, y = f.box.y * k, w = f.box.width * k, hh = f.box.height * k;
       g.strokeStyle = color;
       g.strokeRect(x, y, w, hh);
@@ -135,7 +135,7 @@ export class Perception {
       const tw = g.measureText(label).width + 10 * devicePixelRatio;
       g.fillStyle = color;
       g.fillRect(x, y - 16 * devicePixelRatio, tw, 16 * devicePixelRatio);
-      g.fillStyle = '#1a0500';
+      g.fillStyle = '#12161d';
       g.fillText(label, x + 5 * devicePixelRatio, y - 4 * devicePixelRatio);
     }
   }

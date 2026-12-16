@@ -35,6 +35,8 @@ const bridge: HudBridge = {
     forget: (id) => ipcRenderer.invoke('memory:forget', id),
     relevant: (text) => ipcRenderer.invoke('memory:relevant', text),
   },
+  onScreen: (name) => ipcRenderer.invoke('screen:has', name),
+  readAhead: () => ipcRenderer.send('screen:readAhead'),
   matchApp: (name) => ipcRenderer.invoke('apps:match', name),
   stats: () => ipcRenderer.invoke('stats:get'),
   screenFrame: (force) => ipcRenderer.invoke('screen:frame', force),

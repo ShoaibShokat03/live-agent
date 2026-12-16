@@ -20,6 +20,8 @@ export interface LiveCallbacks {
   onInputText(text: string): void;
   onOutputText(text: string): void;
   onTurnComplete(): void;
+  /** A tool that was run before the sentence was finished. */
+  onEarlyTool?: (name: string, args: Record<string, unknown>, ok: boolean, ms: number) => void;
   onToolCall(calls: FunctionCall[]): void;
   onToolCancel(ids: string[]): void;
 }
