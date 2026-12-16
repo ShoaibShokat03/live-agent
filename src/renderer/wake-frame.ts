@@ -9,6 +9,28 @@ let rec: any = null;
 let names: string[] = [];
 let last = 0;
 
+// Free dictation for offline mode, created on first use (the wake recognizer only knows the name).
+let dict: any = null;
+let words: { word: string; conf: number }[] = [];
+let ending = false;
+function dictation() {
+  if (dict || !model) return dict;
+  dict = new model.KaldiRecognizer(16000);
+  dict.setWords(true);
+  dict.on('result', (r: any) => {
+    words.push(...(r.result?.result ?? []));
+    if (ending) reply();
+  });
+  return dict;
+}
+function reply() {
+  ending = false;
+  const text = words.map((w) => w.word).join(' ');
+  const conf = words.length ? Math.min(...words.map((w) => w.conf)) : 0;
+  words = [];
+  post({ type: 'dictation', text, conf });
+}
+
 const post = (m: object) => parent.postMessage(m, '*');
 
 function check(text: string) {
@@ -30,12 +52,19 @@ addEventListener('message', async (e: MessageEvent) => {
       rec = new model.KaldiRecognizer(16000, JSON.stringify([...names, '[unk]']));
       rec.on('partialresult', (r: any) => check(r.result?.partial));
       rec.on('result', (r: any) => check(r.result?.text));
+      dictation(); // ready before the first sentence
       post({ type: 'ready' });
     } catch (err: any) {
       post({ type: 'error', message: String(err?.message ?? err) });
     }
   } else if (m?.type === 'audio' && rec) {
     rec.acceptWaveformFloat(m.data as Float32Array, 16000);
+  } else if (m?.type === 'dictate') {
+    dictation()?.acceptWaveformFloat(m.data as Float32Array, 16000);
+  } else if (m?.type === 'dictate-end') {
+    if (!dict) return reply();
+    ending = true;
+    dict.retrieveFinalResult();
   }
 });
 post({ type: 'loaded' });

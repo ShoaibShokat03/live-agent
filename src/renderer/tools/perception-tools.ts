@@ -45,14 +45,14 @@ export function perceptionTools(p: Perception): UiTool[] {
       description:
         "Remember a person's voice under a name, from the speech JARVIS just heard. FIRST ask them to speak a few natural sentences " +
         '(about 5-10 seconds), wait until they finish, THEN call this. More enrollments (on different days) improve accuracy. ' +
-        'The first use downloads a ~400 MB local voice model (one time).',
+        'The first use downloads a ~28 MB local voice model (one time).',
       parameters: obj({ name: NAME }, ['name']),
       timeoutMs: 180000,
       run: ({ name }) => p.enrollVoice(name),
     }),
     t({
       name: 'who_is_speaking',
-      description: 'Identify who is talking right now from their voiceprint (needs voices enrolled with enroll_voice).',
+      description: 'Who is talking right now, by voice: the name if enrolled, and whether it sounds like a man or a woman (a hint, not certain).',
       parameters: obj({}),
       run: () => p.whoIsSpeaking(),
     }),

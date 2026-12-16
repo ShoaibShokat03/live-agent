@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AppConfig } from '../shared/types';
 
-app.setPath('userData', path.join(app.getPath('appData'), 'jarvis-live'));
+// Tests use their own profile, so they never touch the user's settings or memories.
+app.setPath('userData', process.env.JARVIS_USER_DATA || path.join(app.getPath('appData'), 'jarvis-live'));
 
 const envPath = path.join(app.getAppPath(), '.env');
 if (fs.existsSync(envPath)) process.loadEnvFile(envPath);
@@ -56,11 +57,20 @@ export function getConfig(): AppConfig {
     voice: saved.voice || env.GEMINI_VOICE || DEFAULTS.voice,
     userTitle: saved.userTitle || env.USER_TITLE || DEFAULTS.userTitle,
     autoApprove: saved.autoApprove ?? env.AUTO_APPROVE === 'true',
-    memories: saved.memories ?? [],
+    memories: saved.memories,
+    creativity: saved.creativity ?? null,
+    speechRate: saved.speechRate ?? 1.08,
+    replyLength: saved.replyLength ?? 'short',
+    thinking: saved.thinking ?? false,
+    contextSize: saved.contextSize ?? 4096,
     persona: saved.persona ?? 'jarvis',
     assistantName: saved.assistantName || (saved.persona === 'friday' ? 'FRIDAY' : 'JARVIS'),
     gender: saved.gender ?? (saved.persona === 'friday' ? 'female' : 'male'),
     personality: saved.personality ?? '',
+    engine: saved.engine ?? 'auto',
+    localModel: saved.localModel ?? '',
+    cursorSpeed: saved.cursorSpeed ?? 'normal',
+    reviewPause: saved.reviewPause ?? true,
     wakeWord: saved.wakeWord ?? true,
     startWithWindows: saved.startWithWindows ?? false,
     keyIssue: keyIssue || undefined,
@@ -70,8 +80,8 @@ export function getConfig(): AppConfig {
 
 export function setConfig(patch: Partial<AppConfig>): AppConfig {
   if (patch.apiKey) keyIssue = '';
-  cache = { ...getConfig(), ...patch, keyIssue: keyIssue || undefined };
-  const { apiKey, keyIssue: _ki, ...rest } = cache;
+  const next: AppConfig = { ...getConfig(), ...patch, keyIssue: keyIssue || undefined };
+  const { apiKey, keyIssue: _ki, ...rest } = next;
   const stored: Stored = { ...rest, ...protectKey(apiKey) };
   try {
     fs.mkdirSync(path.dirname(file()), { recursive: true });
@@ -83,5 +93,5 @@ export function setConfig(patch: Partial<AppConfig>): AppConfig {
     if (e?.code === 'ENOSPC') throw new Error('The disk is full, so settings could not be saved. Free up some space and try again.');
     throw e;
   }
-  return cache;
+  return (cache = next); // only what really reached the disk counts as saved
 }

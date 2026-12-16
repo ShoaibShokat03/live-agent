@@ -9,6 +9,7 @@ import {
   type LiveServerMessage,
   type Session,
 } from '@google/genai';
+import { urduArgs, UrduStream, wantsHindi } from '../../shared/urdu-script';
 
 export type LiveState = 'connecting' | 'live' | 'reconnecting' | 'closed' | 'error';
 
@@ -21,6 +22,18 @@ export interface LiveCallbacks {
   onTurnComplete(): void;
   onToolCall(calls: FunctionCall[]): void;
   onToolCancel(ids: string[]): void;
+}
+
+/** What the HUD needs from an assistant, whether it runs at Google or on this PC. */
+export interface AssistantClient {
+  readonly isLive: boolean;
+  connect(): Promise<void>;
+  sendAudio(b64: string, pcm?: Int16Array, rms?: number): void;
+  endAudio(): void;
+  sendImage(b64: string, mimeType?: string, fromTool?: boolean): void;
+  sendText(text: string): void;
+  sendToolResponses(r: FunctionResponse[]): void;
+  close(): void;
 }
 
 export interface LiveOptions {
@@ -48,7 +61,7 @@ export function explainFatal(text: string): string | null {
  * session-resumption handles + context-window compression keep one logical
  * conversation alive across the server's ~10 min connection limit and goAway notices.
  */
-export class LiveClient {
+export class LiveClient implements AssistantClient {
   private ai: GoogleGenAI;
   private session?: Session;
   private resumeHandle?: string;
@@ -104,6 +117,19 @@ export class LiveClient {
     }
   }
 
+  // Gemini often writes spoken Urdu in Hindi letters; the sound is right, only the spelling is not.
+  private heard = new UrduStream();
+  private said = new UrduStream();
+  private asked = '';
+  private endHeard() {
+    const rest = this.heard.flush();
+    if (rest) this.cb.onInputText(rest);
+  }
+  private endSaid() {
+    const rest = this.said.flush();
+    if (rest) this.cb.onOutputText(rest);
+  }
+
   private onMessage(m: LiveServerMessage) {
     if (m.setupComplete) {
       this.ready = true;
@@ -112,15 +138,31 @@ export class LiveClient {
     }
     const sc = m.serverContent;
     if (sc) {
-      if (sc.interrupted) this.cb.onInterrupted();
+      if (sc.interrupted) this.said.flush(), this.cb.onInterrupted();
       for (const p of sc.modelTurn?.parts ?? []) {
         if (p.inlineData?.data && p.inlineData.mimeType?.startsWith('audio/')) this.cb.onAudio(p.inlineData.data);
       }
-      if (sc.inputTranscription?.text) this.cb.onInputText(sc.inputTranscription.text);
-      if (sc.outputTranscription?.text) this.cb.onOutputText(sc.outputTranscription.text);
-      if (sc.turnComplete) this.cb.onTurnComplete();
+      if (sc.inputTranscription?.text) {
+        this.asked += sc.inputTranscription.text;
+        const t = this.heard.push(sc.inputTranscription.text);
+        if (t) this.cb.onInputText(t);
+      }
+      if (sc.outputTranscription?.text) {
+        this.endHeard();
+        const t = wantsHindi(this.asked) ? sc.outputTranscription.text : this.said.push(sc.outputTranscription.text);
+        if (t) this.cb.onOutputText(t);
+      }
+      if (sc.turnComplete) {
+        this.endHeard();
+        this.endSaid();
+        this.asked = '';
+        this.cb.onTurnComplete();
+      }
     }
-    if (m.toolCall?.functionCalls?.length) this.cb.onToolCall(m.toolCall.functionCalls);
+    if (m.toolCall?.functionCalls?.length) {
+      this.endHeard();
+      this.cb.onToolCall(wantsHindi(this.asked) ? m.toolCall.functionCalls : m.toolCall.functionCalls.map((c) => ({ ...c, args: urduArgs(c.args) })));
+    }
     if (m.toolCallCancellation?.ids?.length) this.cb.onToolCancel(m.toolCallCancellation.ids);
     const r = m.sessionResumptionUpdate;
     if (r?.resumable && r.newHandle) this.resumeHandle = r.newHandle;

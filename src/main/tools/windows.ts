@@ -67,6 +67,14 @@ const ALIASES: Record<string, string> = isMac
       'control panel': 'control', 'snipping tool': 'snippingtool',
     };
 
+/** An installed app (or known alias) that clearly matches the spoken name, else null. */
+export async function matchApp(name: string): Promise<string | null> {
+  if (ALIASES[norm(name)]) return name;
+  warmAppIndex();
+  const best = ((await appIndex) ?? []).map((a) => ({ a, s: score(name, a.name) })).sort((x, y) => y.s - x.s)[0];
+  return best && best.s >= 70 ? best.a.name : null;
+}
+
 function startDetached(cmd: string, args: string[]) {
   const p = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: false });
   p.on('error', () => {});

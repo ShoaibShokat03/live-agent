@@ -28,21 +28,25 @@ export class Perception {
   readonly speech: SpeechBuffer;
   faces: SeenFace[] = [];
   speaker: (VoiceMatch & { at: number }) | null = null;
+  /** The check running for the sentence just spoken, so a reply can wait a moment for the name. */
+  checking: Promise<void> = Promise.resolve();
+  private learning: { name: string; from: number; done: (r: string) => void } | null = null;
   private streaming = false;
   private timers: number[] = [];
   private overlay?: HTMLCanvasElement;
   private seenAt = new Map<string, number>();
-  private voicesEnrolled = 0;
   private identifying = false;
 
   constructor(private hooks: PerceptionHooks) {
-    this.speech = new SpeechBuffer((u) => this.identifySpeaker(u));
+    this.speech = new SpeechBuffer((u) => {
+      if (this.learning) this.learnMore();
+      else this.checking = this.identifySpeaker(u);
+    });
     this.refreshPeople();
   }
 
   async refreshPeople() {
     const list = await hud.people.list().catch(() => []);
-    this.voicesEnrolled = list.reduce((n, p) => n + p.voiceSamples, 0);
     invalidateFaces();
     return list;
   }
@@ -205,14 +209,13 @@ export class Perception {
   async whoIsSpeaking() {
     const pcm = this.speech.recent(4, 30_000);
     if (!pcm || pcm.length < 16000) return { name: null, note: 'No recent speech to analyse.' };
-    if (!this.voicesEnrolled) return { name: null, note: 'No voices enrolled yet — use enroll_voice first.' };
     const m = await hud.people.identifyVoice(pcm.buffer as ArrayBuffer);
     this.speaker = { ...m, at: Date.now() };
     return m;
   }
 
   private async identifySpeaker(_u: Utterance) {
-    if (!this.voicesEnrolled || this.identifying) return;
+    if (this.identifying) return;
     this.identifying = true;
     try {
       const pcm = this.speech.recent(4, 15_000);
@@ -224,6 +227,40 @@ export class Perception {
       // model still downloading or busy — skip this utterance
     } finally {
       this.identifying = false;
+    }
+  }
+
+  get learningVoice() {
+    return !!this.learning;
+  }
+
+  /** Collects the next few sentences and saves them as this person's voice. Says how it went. */
+  learnVoice(name: string): Promise<string> {
+    this.learning?.done('');
+    return new Promise((done) => {
+      const mine = (this.learning = { name, from: Date.now(), done });
+      setTimeout(() => {
+        if (this.learning !== mine) return;
+        this.learning = null;
+        done("I didn't hear enough to learn the voice. Say: remember my voice, and talk a little longer.");
+      }, 60_000);
+    });
+  }
+
+  private async learnMore() {
+    const l = this.learning!;
+    const pcm = this.speech.recent(20, Date.now() - l.from);
+    if (!pcm || pcm.length < 16000 * 7) return;
+    this.learning = null;
+    try {
+      const half = pcm.length >> 1;
+      await hud.people.enrollVoice(l.name, pcm.slice(0, half).buffer as ArrayBuffer);
+      await hud.people.enrollVoice(l.name, pcm.slice(half).buffer as ArrayBuffer);
+      await this.refreshPeople();
+      l.done(`Thank you. I will recognise your voice from now on, ${l.name}.`);
+    } catch (e: any) {
+      hud.log('warn', 'voice', String(e?.message ?? e));
+      l.done('Sorry, I could not save the voice. Please try again.');
     }
   }
 

@@ -1,0 +1,87 @@
+/**
+ * Everyday commands understood instantly, without any AI model: English and Roman Urdu/Hindi.
+ * Only whole, unambiguous commands match; everything else goes to the model.
+ */
+import { hud } from '../bridge';
+import { ownCommand } from './own';
+import { urduCommand } from './urdu';
+
+export interface Quick { call?: { name: string; args: Record<string, unknown> }; say?: string | ((result: any) => string); control?: 'stop' | 'sleep' | 'settings' | 'memory' | 'learn' | 'voice'; name?: string }
+
+export const SITES: Record<string, string> = {
+  youtube: 'https://www.youtube.com', google: 'https://www.google.com', gmail: 'https://mail.google.com', facebook: 'https://www.facebook.com',
+  instagram: 'https://www.instagram.com', twitter: 'https://x.com', x: 'https://x.com', linkedin: 'https://www.linkedin.com', github: 'https://github.com',
+  whatsapp: 'https://web.whatsapp.com', chatgpt: 'https://chatgpt.com', maps: 'https://www.google.com/maps', 'google maps': 'https://www.google.com/maps',
+  amazon: 'https://www.amazon.com', wikipedia: 'https://www.wikipedia.org', netflix: 'https://www.netflix.com',
+};
+
+const FILLER = /\b(please|plz|kindly|zara|jarvis|friday|hey|ok|okay|can you|could you|would you|for me|now|yaar|bhai|mere liye|the app|app)\b/g;
+const tidy = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}:%+ ]+/gu, ' ').replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
+
+const media = (action: string, steps?: number): Quick => ({ call: { name: 'media_control', args: { action, ...(steps ? { steps } : {}) } } });
+const keys = (k: string, say = ''): Quick => ({ call: { name: 'press_keys', args: { keys: k } }, say });
+
+const RULES: [RegExp, (m: RegExpMatchArray) => Quick][] = [
+  [/^(stop|cancel|ruko|ruk jao|bas|bas karo|chup|quiet|shut up|stop it|rehne do)$/, () => ({ control: 'stop' })],
+  [/^(go to sleep|sleep|stand by|so jao)$/, () => ({ control: 'sleep' })],
+  [/^(turn )?(the )?(volume|sound) up$|^(increase|raise) (the )?(volume|sound)$|^louder$|^(awaz|awaaz|volume) (barhao|barha do|tez karo|zyada karo)$/, () => media('volume_up')],
+  [/^(turn )?(the )?(volume|sound) down$|^(decrease|lower|reduce) (the )?(volume|sound)$|^quieter$|^(awaz|awaaz|volume) (kam karo|kam kar do|ahista karo)$/, () => media('volume_down')],
+  [/^(un)?mute( the sound| sound| it)?$|^(awaz|awaaz) (band karo|band kar do|kholo)$/, () => media('mute')],
+  [/^(play|pause|resume)( the)?( music| song| video| it)?$|^(gana|video) (chalao|roko)$/, () => media('play_pause')],
+  [/^(next|skip)( song| track| video)?$|^(agla|agli)( gana| video)?$/, () => media('next')],
+  [/^previous( song| track| video)?$|^pichla( gana)?$/, () => media('previous')],
+  [/^scroll( it)? down$|^(page )?down$|^neeche( karo| jao)?$|^nichay( karo| jao)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: 6 } } })],
+  [/^scroll( it)? up$|^(page )?up$|^(upar|ooper)( karo| jao)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: -6 } } })],
+  [/^(go )?back$|^wapas( jao)?$|^peeche( jao)?$/, () => keys('alt+left')],
+  [/^(new|open( a)? new) tab$|^(naya|nayi) tab( kholo)?$/, () => keys('ctrl+t')],
+  [/^close (this |the )?tab$|^tab band karo$/, () => keys('ctrl+w')],
+  [/^(refresh|reload)( the page| page)?$/, () => keys('f5')],
+  [/^copy( that| it| this)?$/, () => keys('ctrl+c')],
+  [/^paste( that| it| this)?$/, () => keys('ctrl+v')],
+  [/^undo( that| it)?$/, () => keys('ctrl+z')],
+  [/^save( it| this| the file)?$/, () => keys('ctrl+s')],
+  [/^select all$/, () => keys('ctrl+a')],
+  [/^press enter$|^enter$/, () => keys('enter')],
+  [/^(show (the )?desktop|minimi[sz]e (everything|all))$|^sab (band|chota) karo$/, () => keys('win+d')],
+  [/^minimi[sz]e( it| this| the window)?$/, () => keys('win+down')],
+  [/^maximi[sz]e( it| this| the window)?$/, () => keys('win+up')],
+  [/^(switch window|switch app)$/, () => keys('alt+tab')],
+  [/^(what(s| is) the time|what time is it|time|time kya hai|kya time hua hai|kitne baje hain)$/, () => ({ say: `It's ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` })],
+  [/^(what(s| is) (the|todays) date|what day is it|todays date|aaj kya tareekh hai|aaj kya din hai)( today)?$/, () => ({ say: `Today is ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}.` })],
+];
+
+const OPEN = /^(?:open|launch|start|run)(?: up)? (.+)$|^(.+?) (?:kholo|khol do|kholdo|open karo|open kar do|chalao|chala do)$/;
+const CLOSE = /^(?:close|quit|exit) (.+)$|^(.+?) (?:band karo|band kar do|close karo|close kar do)$/;
+const TIMER = /^(?:set |start )?(?:a )?timer (?:for |of )?(\d+) (second|minute|min|hour)s?$|^(?:set |start )?(?:a )?(\d+) (second|minute|min|hour)s? timer$|^(\d+) (second|minute|min|ghante|hour)s? (?:ka|ki) timer(?: lagao| laga do)?$/;
+
+export async function quickCommand(text: string): Promise<Quick | null> {
+  text = urduCommand(text) ?? text;
+  const own = ownCommand(text);
+  if (own) return own;
+  const t = tidy(text);
+  if (!t || t.length > 60) return null;
+  for (const [re, make] of RULES) {
+    const m = t.match(re);
+    if (m) return make(m);
+  }
+  const tm = t.match(TIMER);
+  if (tm) {
+    const n = Number(tm[1] ?? tm[3] ?? tm[5]), unit = (tm[2] ?? tm[4] ?? tm[6]).replace('min', 'minute').replace('minuteute', 'minute').replace('ghante', 'hour');
+    const seconds = n * (unit === 'second' ? 1 : unit === 'hour' ? 3600 : 60);
+    return { call: { name: 'set_timer', args: { seconds, label: `${n} ${unit} timer` } }, say: `${n} ${unit}${n === 1 ? '' : 's'}, starting now.` };
+  }
+  const name = (m: RegExpMatchArray | null) => (m?.[1] ?? m?.[2] ?? '').replace(/^(the|my) /, '').trim();
+  const simple = (s: string) => s && s.split(' ').length <= 3 && !/\b(and|then|aur|phir|in|on|first|second|last|link|file|button)\b/.test(s);
+  const open = name(t.match(OPEN));
+  if (simple(open)) {
+    const app = await hud.matchApp(open).catch(() => null);
+    if (app) return { call: { name: 'open_app', args: { name: app } }, say: `Opening ${open}.` };
+    if (SITES[open]) return { call: { name: 'open_url', args: { url: SITES[open] } }, say: `Opening ${open}.` };
+  }
+  const close = name(t.match(CLOSE));
+  if (simple(close) && !/^(this|it|that|window|yourself|everything|all)$/.test(close)) {
+    const app = await hud.matchApp(close).catch(() => null);
+    if (app) return { call: { name: 'window_control', args: { target: close, action: 'close' } }, say: `Closing ${close}.` };
+  }
+  return null;
+}

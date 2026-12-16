@@ -432,10 +432,11 @@ export async function selfTest(win: BrowserWindow, ctx: ToolContext) {
       document.querySelector('#btn-settings').click();
       const st = () => document.querySelector('.settings .set-status');
       for (let i = 0; i < 60 && st() && !/ok|bad/.test(st().className); i++) await new Promise(r => setTimeout(r, 250));
-      const sel = document.querySelectorAll('.settings .set-select');
+      const sel = [...document.querySelectorAll('.settings .set-select')].filter((s) => [...s.options].some((o) => /^gemini/.test(o.value)));
+      const voices = [...document.querySelectorAll('.settings .set-select')].find((s) => [...s.options].some((o) => /^(Charon|Kore)$/.test(o.value)));
       return { open: !!document.querySelector('.settings'), status: st() && st().textContent, cls: st() && st().className,
         live: sel[0] ? [...sel[0].options].map(o => o.value) : [], liveSelected: sel[0] && sel[0].value,
-        vision: sel[1] ? sel[1].options.length : 0, voices: [...sel].find(s => [...s.options].some(o => /^(Charon|Kore)$/.test(o.value)))?.options.length ?? 0, personas: [...sel].find(s => [...s.options].some(o => o.value === 'friday'))?.options.length ?? 0 };
+        vision: sel[1] ? sel[1].options.length : 0, voices: voices ? voices.options.length : 0 };
     })()`);
     await sleep(300);
     const shot = await win.webContents.capturePage();
@@ -458,7 +459,7 @@ export async function selfTest(win: BrowserWindow, ctx: ToolContext) {
   }
 
   // ---- Voiceprints inside Electron (onnxruntime-node) on Windows' built-in voices ----
-  if (!WIN || SMOKE) skip('voiceprints', 'uses Windows built-in voices (and a 400 MB model)');
+  if (!WIN || SMOKE) skip('voiceprints', 'uses Windows built-in voices (and a 28 MB model)');
   else if (!process.env.JARVIS_SKIP_VOICE) {
     const { embedVoice, cosine, loadVoiceModel, VOICE_THRESHOLD } = await import('./voiceprint');
     const dir = path.join(app.getAppPath(), '.cache', 'selftest');

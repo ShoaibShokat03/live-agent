@@ -3,6 +3,7 @@ import { desktopCapturer, screen, type NativeImage } from 'electron';
 import type { ModelInfo, ModelList } from '../shared/types';
 import { getConfig } from './config';
 import { gdiGrab } from './native/capture';
+import { localChat, localInfo } from './local-model';
 
 /**
  * Hides the HUD for the duration of a capture. Windows can't exclude Electron's transparent
@@ -67,6 +68,24 @@ function ai() {
   return client;
 }
 
+/** True while JARVIS runs on the local model: nothing may be sent to Google then. */
+let offline = false;
+export const isOffline = () => offline || !getConfig().apiKey;
+export const setOffline = (on: boolean) => (offline = on);
+
+/** Same job as locate(), done by the local vision model. Slower and less exact, so it's the last resort. */
+async function locateLocal(description: string, jpegBase64?: string): Promise<Located> {
+  if (!localInfo().model?.vision) return { found: false, reason: 'The local model cannot see images' };
+  const data = jpegBase64 ?? (await captureScreen(1280)).image.toJPEG(85).toString('base64');
+  const out = await localChat(`locate-${Date.now()}`, {
+    messages: [{ role: 'user', content: `Screenshot of a Windows desktop. Find: "${description}". Give box_2d as [ymin, xmin, ymax, xmax] on a 0-1000 grid, tight around it. If it is not visible, found=false.`, images: [data] }],
+    format: { type: 'object', properties: { found: { type: 'boolean' }, box_2d: { type: 'array', items: { type: 'integer' } }, label: { type: 'string' } }, required: ['found'] },
+    temperature: 0,
+    maxTokens: 120,
+  });
+  return toLocated(JSON.parse(out.text || '{}'));
+}
+
 export const visionModel = () => getConfig().visionModel;
 
 export interface Located {
@@ -83,6 +102,7 @@ export interface Located {
  * on a full-resolution screenshot and returns its bounding box (0-1000 grid).
  */
 export async function locate(description: string, jpegBase64?: string): Promise<Located> {
+  if (isOffline()) return locateLocal(description, jpegBase64);
   const data = jpegBase64 ?? (await captureScreen()).image.toJPEG(88).toString('base64');
   const prompt =
     `This is a screenshot of a Windows desktop. Find this UI target: "${description}".\n` +
@@ -109,6 +129,10 @@ export async function locate(description: string, jpegBase64?: string): Promise<
     },
   });
   const out = JSON.parse(res.text ?? '{}');
+  return toLocated(out);
+}
+
+function toLocated(out: any): Located {
   const b: number[] | undefined = out.box_2d;
   if (!out.found || !Array.isArray(b) || b.length !== 4) return { found: false, reason: out.reason ?? 'Not found' };
   const [ymin, xmin, ymax, xmax] = b.map((v) => Math.max(0, Math.min(1000, v)));

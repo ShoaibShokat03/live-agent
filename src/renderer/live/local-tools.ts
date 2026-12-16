@@ -1,0 +1,67 @@
+/**
+ * The small set of tools a local model works with. Each maps onto one of JARVIS's full tools.
+ * Short on purpose: a small model chooses better from 20 plain tools than from 80 detailed ones,
+ * and the whole list has to be read by the model before its first answer.
+ */
+import type { JSONSchema, LocalToolSchema } from '../../shared/types';
+import { SITES } from './quick';
+
+type Call = { name: string; args: Record<string, unknown> };
+interface LocalTool { schema: LocalToolSchema; to: (a: any) => Call }
+
+const S = (description: string): JSONSchema => ({ type: 'string', description });
+const E = (...values: string[]): JSONSchema => ({ type: 'string', enum: values });
+
+function tool(name: string, description: string, properties: Record<string, JSONSchema>, required: string[], to: LocalTool['to']): LocalTool {
+  return { schema: { type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } }, to };
+}
+
+/** "youtube" + "imran khan songs" -> the site's own results page. */
+export function siteUrl(site = '', search = ''): string {
+  const s = site.toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/$/, '').trim();
+  const key = s.replace(/\.(com|org)$/, '');
+  const q = encodeURIComponent(search);
+  if (search) {
+    if (key === 'youtube') return `https://www.youtube.com/results?search_query=${q}`;
+    if (key === 'amazon') return `https://www.amazon.com/s?k=${q}`;
+    if (key === 'wikipedia') return `https://en.wikipedia.org/w/index.php?search=${q}`;
+    if (key === 'maps' || key === 'google maps') return `https://www.google.com/maps/search/${q}`;
+    if (key === 'github') return `https://github.com/search?q=${q}`;
+    return `https://www.google.com/search?q=${s && key !== 'google' && s.includes('.') ? encodeURIComponent(`site:${s} `) : ''}${q}`;
+  }
+  if (SITES[key]) return SITES[key];
+  return /^[\w-]+(\.[\w-]+)+([/?#].*)?$/.test(s) ? site : `https://www.google.com/search?q=${encodeURIComponent(site)}`;
+}
+
+const TOOLS: LocalTool[] = [
+  tool('open_app', 'Open a program, file or folder.', { name: S('App name or path') }, ['name'], (a) => ({ name: 'open_app', args: { name: a.name } })),
+  tool('open_website', 'Open a website, or search on it. For a web search use site google.', { site: S('e.g. youtube, google, bbc.com'), search: S('Words to search for') }, ['site'], (a) => ({ name: 'open_url', args: { url: siteUrl(a.site, a.search) } })),
+  tool('click', 'Click a button, link, tab or text on screen by its visible name.', { target: S('Visible name'), action: E('click', 'double_click', 'right_click') }, ['target'], (a) => ({ name: 'click_text', args: a })),
+  tool('type_text', 'Type text at the cursor. Give field only for a named input box, e.g. Search.', { text: S('Text'), field: S('Name of the input box'), enter: { type: 'boolean', description: 'Press Enter after' } }, ['text'], (a) =>
+    a.field ? { name: 'type_into', args: { field: a.field, text: a.text, submit: !!a.enter } } : { name: 'type_text', args: { text: a.text, press_enter: !!a.enter } }),
+  tool('press_keys', 'Press a shortcut, e.g. ctrl+s.', { keys: S('Keys') }, ['keys'], (a) => ({ name: 'press_keys', args: { keys: String(a.keys).toLowerCase().replace(/\s+/g, '') } })),
+  tool('scroll', 'Scroll the page.', { direction: E('up', 'down') }, ['direction'], (a) => ({ name: 'mouse_scroll', args: { amount: a.direction === 'up' ? -6 : 6 } })),
+  tool('read_screen', 'Read the buttons, fields and text of the window in front.', {}, [], () => ({ name: 'read_screen', args: {} })),
+  tool('look', 'Look at a screenshot. Only for pictures or colours; otherwise use read_screen.', {}, [], () => ({ name: 'look_at_screen', args: {} })),
+  tool('show_user', 'When the user asks where something is or how to do it: circle it on their screen with a short hint.', { target: S('Visible name'), hint: S('Hint') }, ['target', 'hint'], (a) => ({ name: 'guide_user', args: a })),
+  tool('window', 'Control an open app window.', { app: S('App'), action: E('focus', 'minimize', 'maximize', 'close') }, ['app', 'action'], (a) => ({ name: 'window_control', args: { target: a.app, action: a.action } })),
+  tool('media', 'Volume and media keys.', { action: E('volume_up', 'volume_down', 'mute', 'play_pause', 'next', 'previous') }, ['action'], (a) => ({ name: 'media_control', args: a })),
+  tool('find_files', 'Find files on this PC by name.', { name: S('Part of the file name') }, ['name'], (a) => ({ name: 'find_files', args: { name: a.name, limit: 8 } })),
+  tool('pc_status', 'Battery, Wi-Fi, disks and connected devices.', {}, [], () => ({ name: 'device_status', args: {} })),
+  tool('run_command', 'Run a PowerShell command. The user is asked first.', { command: S('Command') }, ['command'], (a) => ({ name: 'run_command', args: { command: a.command } })),
+  tool('set_timer', 'Start a timer.', { minutes: { type: 'number' }, label: S('Label') }, ['minutes'], (a) => ({ name: 'set_timer', args: { seconds: Math.max(1, Math.round(Number(a.minutes) * 60)), label: a.label || 'Timer' } })),
+  tool('remember', 'Save a fact about the user, or kind rule: how you should behave from now on.', { fact: S('Full sentence, e.g. The user\'s car is red'), kind: E('fact', 'rule') }, ['fact'], (a) => ({ name: 'remember', args: { fact: a.fact, kind: a.kind || 'fact' } })),
+  tool('recall', 'Search your memory: facts about the user, learned documents, past conversations.', { query: S('What to look for') }, ['query'], (a) => ({ name: 'recall', args: { query: a.query ?? '' } })),
+  tool('forget', 'Delete one saved memory.', { what: S('Which memory') }, ['what'], (a) => ({ name: 'forget', args: { what: a.what } })),
+  tool('learn_file', 'Read a PDF, Word or text file into your memory.', { file: S('File path') }, ['file'], (a) => ({ name: 'learn', args: { file: a.file } })),
+  tool('my_settings', 'Change YOUR OWN settings: your model, voice, name, speed, answer length.', { setting: E('engine', 'local_model', 'voice', 'persona', 'name', 'personality', 'call_me', 'speaking_speed', 'reply_length', 'creativity', 'thinking', 'context_size', 'cursor_speed', 'wake_word'), value: S('New value, e.g. faster, on, offline') }, ['setting'], (a) => ({ name: 'my_settings', args: { setting: a.setting, ...(a.value ? { value: String(a.value) } : {}) } })),
+];
+
+const byName = new Map(TOOLS.map((t) => [t.schema.function.name, t]));
+export const localSchemas = TOOLS.map((t) => t.schema);
+
+/** Turn the model's call into a real tool call. null = it invented a tool. */
+export function toRealCall(name: string, args: Record<string, unknown>): Call | null {
+  const t = byName.get(name);
+  return t ? t.to(args ?? {}) : null;
+}

@@ -24,8 +24,10 @@ export class Orb {
     private sample: () => { mic: number; voice: number; spectrum: Uint8Array | null },
   ) {
     this.g = canvas.getContext('2d')!;
+    let odd = false;
     const loop = () => {
-      this.frame();
+      // 30 pictures a second look the same here and leave the processor to the voice and the AI model.
+      if ((odd = !odd)) this.frame();
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
@@ -45,15 +47,15 @@ export class Orb {
     g.clearRect(0, 0, size, size);
 
     const s = this.sample();
-    this.mic += (Math.min(1, s.mic * 6) - this.mic) * 0.3;
-    this.voice += (Math.min(1, s.voice * 5) - this.voice) * 0.3;
+    this.mic += (Math.min(1, s.mic * 6) - this.mic) * 0.5;
+    this.voice += (Math.min(1, s.voice * 5) - this.voice) * 0.5;
     const target = COLORS[this.state];
-    this.col = this.col.map((v, i) => v + (target[i] - v) * 0.08) as [number, number, number];
+    this.col = this.col.map((v, i) => v + (target[i] - v) * 0.15) as [number, number, number];
     const [r, gg, b] = this.col.map(Math.round);
     const rgba = (a: number) => `rgba(${r},${gg},${b},${a})`;
 
     const speed = this.state === 'thinking' ? 3 : this.state === 'offline' ? 0.2 : 1;
-    this.t += 0.016 * speed;
+    this.t += 0.032 * speed;
     const cx = size / 2, cy = size / 2;
     const R = size * 0.42;
     const energy = Math.max(this.mic, this.voice);

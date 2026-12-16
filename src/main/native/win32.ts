@@ -3,6 +3,7 @@
  * Calls take microseconds, far faster than shelling out to PowerShell.
  */
 import koffi from 'koffi';
+import { guard } from '../guard';
 import * as mac from './mac';
 
 export const isWindows = process.platform === 'win32';
@@ -39,6 +40,7 @@ function bind() {
     IsZoomed: user32.func('bool __stdcall IsZoomed(intptr_t hwnd)'),
     GetWindowRect: user32.func('bool __stdcall GetWindowRect(intptr_t hwnd, _Out_ RECT *r)'),
     GetWindowThreadProcessId: user32.func('uint32_t __stdcall GetWindowThreadProcessId(intptr_t hwnd, _Out_ uint32_t *pid)'),
+    GetAsyncKeyState: user32.func('int16_t __stdcall GetAsyncKeyState(int vk)'),
     GetForegroundWindow: user32.func('intptr_t __stdcall GetForegroundWindow()'),
     FindWindowW: user32.func('intptr_t __stdcall FindWindowW(str16 cls, str16 title)'),
     SetWindowPos: user32.func('bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t after, int x, int y, int cx, int cy, uint32_t flags)'),
@@ -94,14 +96,27 @@ export function setCursor(x: number, y: number) {
   w32().SetCursorPos(Math.round(x), Math.round(y));
 }
 
-/** Eased cursor glide — fast (~120ms) but visible, like a human hand. */
+/** Is Escape held down right now (whoever has the keyboard focus)? */
+export const escapeDown = () => isWindows && (w32().GetAsyncKeyState(0x1b) & 0x8000) !== 0;
+
+/** Cursor speed chosen by the user: multiplies how long a glide takes. */
+let pace = 1;
+export const setPace = (speed: string) => (pace = ({ slow: 4, normal: 1, fast: 0.5, instant: 0 } as Record<string, number>)[speed] ?? 1);
+
+/**
+ * Eased cursor glide — fast (~120ms) but visible, like a human hand. If the user's own hand moves
+ * the mouse meanwhile, the glide stops and control goes back to them (see guard.ts).
+ */
 export async function glide(x: number, y: number, ms = 120) {
+  guard.check();
   const from = cursorPos();
-  const steps = Math.max(1, Math.round(ms / 10));
+  const steps = Math.max(1, Math.round((ms * pace) / 10));
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    if (i > 1) guard.checkGlide(cursorPos());
     setCursor(from.x + (x - from.x) * e, from.y + (y - from.y) * e);
+    guard.moved(cursorPos());
     if (i < steps) await sleep(10);
   }
 }
@@ -115,6 +130,7 @@ export function mouseUp(b: Button = 'left') {
   w32().mouse_event(MOUSE[b][1], 0, 0, 0, 0);
 }
 export async function click(b: Button = 'left', count = 1) {
+  guard.check();
   for (let i = 0; i < count; i++) {
     // macOS needs the click count on each event to recognise a double-click.
     if (mac.isMac) mac.mouseDown(b, i + 1);
@@ -167,11 +183,14 @@ export function keyUp(code: number) {
 
 /** Press a chord like "ctrl+shift+esc" or "win+d". */
 export async function chord(combo: string) {
+  guard.check();
+  guard.keyed();
   if (mac.isMac) return mac.chord(macCombo(combo));
   const codes = combo.split('+').map((k) => k.trim()).filter(Boolean).map(vk);
   for (const c of codes) keyDown(c);
   await sleep(20);
   for (const c of [...codes].reverse()) keyUp(c);
+  guard.keyed();
 }
 
 // ---------- Windows ----------

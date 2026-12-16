@@ -1,6 +1,6 @@
 import type { JSONSchema, ToolManifest } from '../../shared/types';
 import { closeAllPanels, closePanel, hasPanel, listPanels, movePanel, newId, openPanel, updatePanel, type PanelSpec } from '../hud/panels';
-import { markRegion, pointAt, toast, type Level } from '../hud/overlays';
+import { draw, markRegion, pointAt, toast, type Level } from '../hud/overlays';
 import { ACCENT_NAMES, accentColor } from '../hud/theme';
 
 export interface HudControls {
@@ -203,6 +203,18 @@ export function uiTools(c: HudControls): UiTool[] {
       run: (a) => {
         markRegion(a, a.label, a.seconds, accentColor(a.accent));
         return 'marked';
+      },
+    }),
+    t({
+      name: 'draw_on_screen',
+      description: 'Draw on the real screen while explaining: circle, arrow, box, highlight or plain text at exact 0-1000 coordinates. To point out something by name use guide_user instead.',
+      parameters: obj(
+        { shape: { type: 'string', enum: ['circle', 'arrow', 'box', 'highlight', 'text'] }, ...BOX, text: { type: 'string' }, step: { type: 'integer', minimum: 1 }, seconds: { type: 'number', default: 12, minimum: 2, maximum: 120 }, accent: ACCENT },
+        ['shape', 'x', 'y', 'width', 'height'],
+      ),
+      run: (a) => {
+        draw({ ...a, color: accentColor(a.accent) });
+        return 'drawn';
       },
     }),
     t({

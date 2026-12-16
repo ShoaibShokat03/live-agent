@@ -1,6 +1,12 @@
-import { app, BrowserWindow, desktopCapturer, shell, clipboard, globalShortcut, ipcMain, Menu, nativeImage, protocol, screen, session, systemPreferences, Tray } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, shell, clipboard, globalShortcut, ipcMain, Menu, nativeImage, protocol, screen, session, systemPreferences, Tray } from 'electron';
 import { settingsPane } from './native/mac';
-import { isWindows, w32 } from './native/win32';
+import { cursorPos, escapeDown, isWindows, setPace, w32 } from './native/win32';
+import { guard } from './guard';
+import { abortChat, detectLocal, isOnline, localChat } from './local-model';
+import { difference, snapshot } from './settle';
+import { smartTools } from './tools/smart';
+import { agentSettingsTools } from './tools/agent-settings';
+import { forget, importOldMemories, learnFile, learnText, listMemory, relevant, remember, setMemoryListener, warmMemory } from './memory-store';
 import path from 'node:path';
 import type { AppConfig, HotkeyAction } from '../shared/types';
 import { getConfig, setConfig } from './config';
@@ -23,11 +29,14 @@ import { desktopSummary, recentActivity, startDesktopWatch } from './desktop-wat
 import { addTurn, recentTurns } from './history';
 import { installCrashLogging, log, logDir, readLogs } from './logger';
 import { uia } from './native/uia';
-import { listModels, setCaptureGuard } from './vision';
+import { readScreen } from './native/ocr';
+import { listModels, setCaptureGuard, setOffline } from './vision';
 import fs from 'node:fs';
 import { addFaces, addVoice, faceDb, forgetPerson, listPeople, matchVoice } from './people';
-import { embedVoice, loadVoiceModel, setVoiceCacheDir } from './voiceprint';
-import { warmAppIndex, windowTools } from './tools/windows';
+import { hear, prepareEars } from './listen';
+import { prepareVoice, speak } from './voice';
+import { embedVoice, loadVoiceModel, voiceSex } from './voiceprint';
+import { matchApp, warmAppIndex, windowTools } from './tools/windows';
 import { webTools } from './tools/web';
 
 // Sandboxed origin for AI-generated interactive visuals (HTML/JS panels). Isolated from the HUD.
@@ -57,11 +66,14 @@ register([
     parameters: obj({ level: { type: 'string', enum: ['error', 'warn', 'all'], default: 'error' }, limit: { type: 'integer', default: 30, maximum: 200 }, date: { type: 'string', description: 'YYYY-MM-DD (default: last 3 days)' } }),
     run: ({ level, limit, date }) => readLogs({ level, limit, date }),
   },
-  ...fileOpsTools, ...deviceTools, ...webAgentTools, ...contextTools, ...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...memoryTools]);
+  ...agentSettingsTools, ...smartTools, ...fileOpsTools, ...deviceTools, ...webAgentTools, ...contextTools, ...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...memoryTools]);
 
 let win: BrowserWindow | null = null;
 let mcpReady: Promise<unknown> = Promise.resolve();
 let tray: Tray | null = null;
+
+let askId = 0;
+const asks = new Map<number, (ok: boolean) => void>();
 
 const ctx: ToolContext = {
   win: () => win,
@@ -75,6 +87,24 @@ const ctx: ToolContext = {
       // Small tail so the OS finishes delivering the click before the HUD can capture again.
       setTimeout(() => hit.agent--, 150);
     }
+  },
+  ask(title, detail) {
+    if (!win) return Promise.resolve(false);
+    const id = ++askId;
+    return new Promise<boolean>((resolve) => {
+      const t = setTimeout(() => finish(false), 65000);
+      const finish = (ok: boolean) => {
+        clearTimeout(t);
+        asks.delete(id);
+        hit.agent += held;
+        resolve(ok);
+      };
+      // The question must be clickable even though it's asked in the middle of an agent mouse action.
+      const held = hit.agent;
+      hit.agent = 0;
+      asks.set(id, finish);
+      win!.webContents.send('fx', { type: 'ask', id, title, detail });
+    });
   },
 };
 
@@ -180,6 +210,9 @@ function setCapture(on: boolean) {
 
 function startHitPolling() {
   setInterval(() => {
+    try {
+      guard.poll(asks.size ? null : cursorPos(), escapeDown());
+    } catch {}
     if (!win || !win.isVisible() || hit.agent > 0) return setCapture(false);
     const c = screen.getCursorScreenPoint();
     const b = win.getBounds();
@@ -326,6 +359,7 @@ function registerIpc() {
   ipcMain.handle('config:get', () => getConfig());
   ipcMain.handle('config:set', (_e, patch: Partial<AppConfig>) => {
     const cfg = setConfig(patch);
+    setPace(cfg.cursorSpeed);
     if ('startWithWindows' in patch && app.isPackaged) app.setLoginItemSettings({ openAtLogin: cfg.startWithWindows, args: ['--autostart'] });
     return cfg;
   });
@@ -344,8 +378,15 @@ function registerIpc() {
   });
   ipcMain.handle('voice:identify', async (_e, audio: ArrayBuffer) => {
     await loadVoiceModel(voiceProgress);
-    return matchVoice(await embedVoice(pcm(audio)));
+    const v = await embedVoice(pcm(audio));
+    return { ...matchVoice(v), sex: voiceSex(v) };
   });
+  const fetching = (pct: number) => win?.webContents.send('event', { type: 'voice-download', pct: Math.round(pct) });
+  const which = (lang: string, gender: string) => [lang === 'ur' ? 'ur' : 'en', gender === 'female' ? 'female' : 'male'] as const;
+  ipcMain.handle('voice:say', (_e, text: string, lang: string, gender: string, rate: number) => speak(String(text), ...which(lang, gender), Math.min(2, Math.max(0.5, Number(rate) || 1.08)), fetching));
+  ipcMain.handle('voice:hear', (_e, audio: ArrayBuffer, id: number, final: boolean, conf: number) => hear(pcm(audio), Number(id) || 0, final !== false, Number(conf) || 0));
+ipcMain.handle('voice:ears', async () => void (await prepareEars(fetching)));
+ipcMain.handle('voice:prepare', async (_e, lang: string, gender: string) => void (await prepareVoice(...which(lang, gender), fetching)));
   // Connectors register their tools at startup; wait for them (capped) so the session sees them.
   ipcMain.handle('tools:manifest', async () => {
     await Promise.race([mcpReady, new Promise((r) => setTimeout(r, 25000))]);
@@ -360,7 +401,41 @@ function registerIpc() {
   ipcMain.handle('tools:exec', (_e, name: string, args: unknown) => execute(name, args, ctx));
   ipcMain.handle('stats:get', () => sampleStats());
   // Continuous vision stream: never hides the HUD (no flicker); precise tools take clean shots.
-  ipcMain.handle('screen:frame', () => captureFrame(1024, 60, false));
+  // Unchanged frames are skipped (resent every 5 s), which saves tokens and bandwidth.
+  let sent: Buffer | null = null, sentAt = 0;
+  ipcMain.handle('screen:frame', (_e, force?: boolean) => {
+    const now = snapshot();
+    if (!force && now && sent && Date.now() - sentAt < 5000 && difference(now, sent) < 0.002) return null;
+    sent = now;
+    sentAt = Date.now();
+    return captureFrame(1024, 60, false);
+  });
+  guard.onChange = (kind) => win?.webContents.send('fx', { type: 'control', kind });
+  ipcMain.on('agent:begin', () => guard.begin());
+  ipcMain.on('agent:stop', () => guard.block('stop'));
+  ipcMain.on('agent:answer', (_e, id: number, ok: boolean) => asks.get(id)?.(!!ok));
+  setMemoryListener(() => win?.webContents.send('event', { type: 'memory' }));
+  ipcMain.handle('memory:list', () => listMemory());
+  ipcMain.handle('memory:add', (_e, text: string, kind?: 'fact' | 'rule') => remember(String(text), kind === 'rule' ? 'rule' : 'fact'));
+  ipcMain.handle('memory:learnText', (_e, title: string, text: string) => learnText(String(title), String(text)));
+  ipcMain.handle('memory:learnFile', async () => {
+    // The overlay sits above everything, so step behind the file picker while it is open.
+    win?.setAlwaysOnTop(false);
+    try {
+      const r = await dialog.showOpenDialog({ title: 'Teach JARVIS a document', properties: ['openFile'], filters: [{ name: 'Documents', extensions: ['pdf', 'docx', 'txt', 'md', 'csv', 'json', 'html', 'htm', 'log'] }, { name: 'All files', extensions: ['*'] }] });
+      return r.canceled || !r.filePaths[0] ? null : await learnFile(r.filePaths[0]);
+    } finally {
+      keepOnTop();
+    }
+  });
+  ipcMain.handle('memory:forget', (_e, id: string) => forget(String(id)));
+  ipcMain.handle('memory:relevant', (_e, text: string) => relevant(String(text)));
+  ipcMain.handle('net:online', () => isOnline());
+  ipcMain.handle('apps:match', (_e, name: string) => matchApp(String(name)));
+  ipcMain.handle('local:detect', (_e, start?: boolean) => detectLocal(start !== false));
+  ipcMain.handle('local:chat', (_e, id: string, req) => localChat(id, req, (text) => win?.webContents.send('fx', { type: 'local-text', id, text })));
+  ipcMain.on('local:abort', (_e, id: string) => abortChat(id));
+  ipcMain.on('local:active', (_e, on: boolean) => setOffline(!!on));
   ipcMain.handle('visual:put', (_e, id: string, html: string) => {
     visuals.set(id, html);
     return `visual://panel/${encodeURIComponent(id)}?v=${Date.now()}`;
@@ -370,7 +445,7 @@ function registerIpc() {
   ipcMain.on('win:focus', () => focusOverlay());
   ipcMain.handle('clipboard:read', () => clipboard.readText());
   ipcMain.handle('wake:model', () => ensureVoskModel((pct) => win?.webContents.send('event', { type: 'wake-model', pct })));
-  ipcMain.handle('context:boot', () => ({ history: recentTurns(14), desktop: desktopSummary(), activity: recentActivity(8), os: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux' }));
+  ipcMain.handle('context:boot', () => ({ history: recentTurns(14), desktop: desktopSummary(), activity: recentActivity(8), memory: listMemory(), os: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'linux' }));
   ipcMain.on('history:add', (_e, t) => addTurn(t));
   ipcMain.on('log', (_e, level, src, msg, detail) => log(level, src, msg, detail));
   ipcMain.handle('logs:open', () => shell.openPath(logDir()));
@@ -425,7 +500,6 @@ app.whenReady().then(() => {
   });
 
   // Big ML downloads go next to the app (drive with room), not the roaming profile.
-  setVoiceCacheDir(path.join(dataDir(), 'models'));
 
   protocol.handle('wakehost', async (req) => {
     const name = path.basename(new URL(req.url).pathname);
@@ -458,18 +532,27 @@ app.whenReady().then(() => {
   // Hidden menu (frameless window) that guarantees the standard edit shortcuts in every input.
   Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'editMenu' }]));
 
+  setPace(getConfig().cursorSpeed);
+  const old = getConfig().memories;
+  if (old?.length) {
+    importOldMemories(old);
+    setConfig({ memories: undefined });
+  }
+  setTimeout(warmMemory, 12000);
   registerIpc();
   createWindow();
   startHitPolling();
   createTray();
   warmAppIndex();
   setTimeout(() => uia.warm(), 1500);
+  setTimeout(() => readScreen().catch(() => {}), 5000); // first use loads the text reader (~5 s)
   startDesktopWatch();
   win?.webContents.once('did-finish-load', () => setTimeout(() => checkMacPermissions(), 2500));
   mcpReady = connectMcp();
   setTimeout(() => startDeviceWatch(ctx), 3000);
   installCaptureGuard();
 
+  if (process.env.JARVIS_OFFLINE_TEST && win) import('./offline-test').then((m) => m.offlineTest(win!, ctx));
   if (process.env.JARVIS_SELFTEST && win) import('./selftest').then((m) => m.selfTest(win!, ctx));
 });
 

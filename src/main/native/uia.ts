@@ -212,9 +212,11 @@ class UiaHost {
   private buf = '';
   private waiters: { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }[] = [];
   private chain: Promise<unknown> = Promise.resolve();
+  /** Changes whenever the helper restarts, i.e. when anything loaded into it is gone. */
+  generation = 0;
 
   private start() {
-    if (this.proc && this.proc.exitCode === null) return;
+    if (this.proc && this.proc.exitCode === null && !this.proc.killed) return;
     const dir = app.getPath('userData');
     const file = path.join(dir, 'uia-host.ps1');
     const engine = path.join(dir, 'uia-engine.cs');
@@ -224,6 +226,7 @@ class UiaHost {
       windowsHide: true,
     });
     this.buf = '';
+    this.generation++;
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (d: string) => {
       this.buf += d;

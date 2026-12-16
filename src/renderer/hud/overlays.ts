@@ -1,3 +1,4 @@
+import type { DrawSpec } from '../../shared/types';
 import { $, esc, h, nh, nw, nx, ny } from '../bridge';
 import { iconEl } from './icons';
 
@@ -84,6 +85,39 @@ export function markRegion(box: { x: number; y: number; width: number; height: n
   }, seconds * 1000);
 }
 
+/** Teaching overlay: a hand-drawn style circle, arrow, box or highlight with a hint beside it. */
+export function draw(d: DrawSpec) {
+  const pad = d.shape === 'circle' ? 14 : d.shape === 'box' ? 6 : 2;
+  const w = Math.max(28, nw(d.width)) + pad * 2, hgt = Math.max(24, nh(d.height)) + pad * 2;
+  const left = nx(d.x + d.width / 2) - w / 2, top = ny(d.y + d.height / 2) - hgt / 2;
+  const el = h('div', { class: `fx-draw ${d.shape}` });
+  Object.assign(el.style, { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${hgt}px` });
+  if (d.color) el.style.setProperty('--accent', d.color);
+  const below = top < innerHeight * 0.55;
+  if (d.shape === 'circle')
+    el.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><path pathLength="1" d="M52 3 C86 1 99 24 97 51 C95 82 74 98 48 97 C19 96 2 77 3 48 C4 20 24 4 58 5"/></svg>`;
+  if (d.shape === 'arrow')
+    el.innerHTML = `<svg class="arrow" viewBox="0 0 60 70" style="${below ? 'top:100%' : 'bottom:100%;transform:scaleY(-1)'}"><path pathLength="1" d="M44 66 C40 40 34 24 24 6 M24 6 L12 22 M24 6 L40 17"/></svg>`;
+  const text = [d.step ? `<b>${d.step}</b>` : '', esc(d.text ?? '')].join('');
+  if (text) el.append(h('span', { class: `hint ${below ? 'below' : 'above'}${left > innerWidth * 0.65 ? ' right' : ''}${d.shape === 'arrow' ? ' far' : ''}` }));
+  if (text) el.lastElementChild!.innerHTML = text;
+  $('#fx').append(el);
+  setTimeout(() => {
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 400);
+  }, (d.seconds ?? 12) * 1000);
+}
+
+export const clearDrawings = () => document.querySelectorAll('.fx-draw, .review').forEach((e) => e.remove());
+
+/** "About to click Send": a countdown the user can cancel. */
+export function review(label: string, seconds: number) {
+  const el = h('div', { class: 'review' }, h('span', {}, 'About to click '), h('b', {}, label), h('small', {}, ' — move the mouse or press Esc twice to cancel'), h('i'));
+  (el.querySelector('i') as HTMLElement).style.animationDuration = `${seconds}s`;
+  $('#modal').append(el);
+  setTimeout(() => el.remove(), seconds * 1000);
+}
+
 export function pointAt(x: number, y: number, label = '', seconds = 5) {
   const el = h('div', { class: 'fx-reticle' }, h('i'), h('i'), label ? h('span', {}, label) : null);
   el.style.left = `${nx(x)}px`;
@@ -115,6 +149,9 @@ export function typingFx(text: string) {
 
 // ---------------- Confirmation ----------------
 let pending: Promise<unknown> = Promise.resolve();
+let cancelConfirm = () => {};
+/** The task was stopped: an open question counts as "no". */
+export const denyOpenConfirm = () => document.querySelector('.confirm') && cancelConfirm();
 
 /** Serialized approve/deny dialog. Auto-denies after 60 s. */
 export function confirmAction(title: string, detail: string): Promise<boolean> {
@@ -122,6 +159,7 @@ export function confirmAction(title: string, detail: string): Promise<boolean> {
     new Promise<boolean>((resolve) => {
       const approve = h('button', { class: 'btn approve' }, 'APPROVE');
       const deny = h('button', { class: 'btn deny' }, 'DENY');
+      cancelConfirm = () => deny.click();
       const el = h(
         'div',
         { class: 'confirm', 'data-hit': true },

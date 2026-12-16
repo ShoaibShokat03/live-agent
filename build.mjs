@@ -19,7 +19,7 @@ const copyStatic = {
 };
 
 const builds = [
-  { ...common, entryPoints: ['src/main/index.ts'], outfile: 'dist/main/index.js', platform: 'node', format: 'cjs', external: ['electron', 'koffi', '@huggingface/transformers', 'onnxruntime-node', 'sharp', 'playwright-core', '@modelcontextprotocol/sdk'] },
+  { ...common, entryPoints: ['src/main/index.ts'], outfile: 'dist/main/index.js', platform: 'node', format: 'cjs', external: ['electron', 'koffi', '@huggingface/transformers', 'onnxruntime-node', 'sharp', 'sherpa-onnx-node', 'playwright-core', '@modelcontextprotocol/sdk'] },
   { ...common, entryPoints: ['src/preload/index.ts'], outfile: 'dist/preload/index.js', platform: 'node', format: 'cjs', external: ['electron'] },
   { ...common, entryPoints: ['src/renderer/main.ts'], outfile: 'dist/renderer/main.js', platform: 'browser', format: 'iife', plugins: [copyStatic] },
   { ...common, entryPoints: ['src/renderer/wake-frame.ts'], outfile: 'dist/renderer/wake-frame.js', platform: 'browser', format: 'iife' },

@@ -75,6 +75,29 @@ export class WakeWord {
     return this.loading;
   }
 
+  /** Offline dictation: stream one sentence in, then ask for the words. */
+  dictate(pcm: Int16Array) {
+    if (!this.ready || !this.frame?.contentWindow) return;
+    const f32 = Float32Array.from(pcm, (v) => v / 32768);
+    this.frame.contentWindow.postMessage({ type: 'dictate', data: f32 }, '*', [f32.buffer]);
+  }
+
+  endDictation(): Promise<{ text: string; conf: number }> {
+    const w = this.frame?.contentWindow;
+    if (!this.ready || !w) return Promise.resolve({ text: '', conf: 0 });
+    return new Promise((resolve) => {
+      const finish = (r: { text: string; conf: number }) => {
+        clearTimeout(t);
+        removeEventListener('message', onMsg);
+        resolve(r);
+      };
+      const onMsg = (e: MessageEvent) => e.source === w && e.data?.type === 'dictation' && finish({ text: e.data.text, conf: e.data.conf });
+      const t = setTimeout(() => finish({ text: '', conf: 0 }), 1500);
+      addEventListener('message', onMsg);
+      w.postMessage({ type: 'dictate-end' }, '*');
+    });
+  }
+
   feed(pcm: Int16Array) {
     this.ring.push(pcm);
     const max = Math.ceil((RING_SECONDS * 16000) / pcm.length);

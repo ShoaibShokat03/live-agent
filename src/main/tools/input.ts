@@ -57,11 +57,14 @@ export const inputTools: ToolDef[] = [
       await agentMouse(ctx, async () => {
         await moveTo(from_x, from_y);
         mouseDown('left');
-        await sleep(60);
-        const p = toPhysical(to_x, to_y);
-        await glide(p.x, p.y, 300);
-        await sleep(60);
-        mouseUp('left');
+        try {
+          await sleep(60);
+          const p = toPhysical(to_x, to_y);
+          await glide(p.x, p.y, 300);
+          await sleep(60);
+        } finally {
+          mouseUp('left'); // never leave the button held if the user takes over mid-drag
+        }
       });
       ctx.emit('fx', { type: 'click', x: to_x, y: to_y, button: 'left' });
       return 'dragged';

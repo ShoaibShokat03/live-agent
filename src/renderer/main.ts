@@ -1,10 +1,11 @@
-import type { AppConfig } from '../shared/types';
+import { toUrduScript, wantsHindi } from '../shared/urdu-script';
+import type { AppConfig, AppEvent, LocalInfo } from '../shared/types';
 import { $, h, hud } from './bridge';
 import { initHitTest } from './hud/hit';
 import { hydrateIcons } from './hud/icons';
-import { openSettings } from './hud/settings';
+import { openSettings, type SettingsPage } from './hud/settings';
 import { Orb, type OrbState } from './hud/orb';
-import { markRegion, rippleAt, scanFx, subtitle, subtitleNewUserTurn, subtitleTurnEnd, toast, typingFx } from './hud/overlays';
+import { clearDrawings, confirmAction, denyOpenConfirm, draw, markRegion, review, rippleAt, scanFx, subtitle, subtitleNewUserTurn, subtitleTurnEnd, toast, typingFx } from './hud/overlays';
 import { closeAllPanels, initPanels } from './hud/panels';
 import { accentColor } from './hud/theme';
 import { bufToB64, Mic, Player } from './live/audio';
@@ -13,7 +14,8 @@ import { Perception } from './live/perception';
 import { perceptionTools } from './tools/perception-tools';
 import { layoutTools, restoreHudLayout } from './tools/layout-tools';
 import { persona, systemPrompt } from './live/prompt';
-import { LiveClient, type LiveState } from './live/session';
+import { LocalClient } from './live/local';
+import { LiveClient, type AssistantClient, type LiveCallbacks, type LiveState } from './live/session';
 import { Dispatcher } from './tools/dispatcher';
 import { toDeclarations } from './tools/gemini-schema';
 import { uiTools, type HudControls } from './tools/ui-tools';
@@ -22,9 +24,15 @@ const IDLE_MIC_TIMEOUT = 5 * 60_000; // auto-sleep the mic after 5 min of silenc
 
 let cfg: AppConfig;
 let keys = { mic: '', hud: '', vision: '' };
-let client: LiveClient | null = null;
+let client: AssistantClient | null = null;
+/** Set while the assistant runs on this PC instead of Gemini. */
+let local: LocalClient | null = null;
+/** Gemini refused the key/account: don't hop back to it until settings change. */
+let cloudRejected = false;
+let drops = 0;
 let liveState: LiveState = 'closed';
 let busy = false;
+let thinking = false;
 let visionTimer = 0;
 let lastSpeech = Date.now();
 let userSpokeAt = 0;
@@ -38,22 +46,29 @@ const perception = new Perception({
     client?.sendText(`[SYSTEM EVENT] The camera just recognized ${name}. Greet them briefly by name if it fits the moment; otherwise stay silent.`);
   },
   onSpeaker: (m) => {
-    $('#speaker').textContent = m.name ? m.name.toUpperCase() : 'UNKNOWN';
+    $('#speaker').textContent = m.name ? m.name.toUpperCase() : m.sex ? `${m.sex.toUpperCase()} VOICE` : 'UNKNOWN';
     $('#speaker').title = m.candidates.map((c) => `${c.name} ${c.score}`).join(', ');
   },
   onCameraChange: (on) => setFlag('btn-camera', on),
 });
-/** live = audio streams to Gemini. When not live but wake-on-name is on, audio stays local (Vosk). */
+const speaking = () => player.speaking || !!local?.speaker.speaking;
+/** live = audio goes to the assistant. When not live but wake-on-name is on, only Vosk hears it. */
 let live = false;
 const wake = new WakeWord((heard, recent) => {
+  if (live) return void local?.interrupt(); // said the name while the offline assistant was talking
   toast(`${persona(cfg).name} online`, `Heard "${heard}"`, 'success', 2);
-  setMic(true).then(() => recent.forEach((c) => client?.sendAudio(bufToB64(c.buffer as ArrayBuffer))));
+  setMic(true).then(() => recent.forEach((c) => client?.sendAudio(bufToB64(c.buffer as ArrayBuffer), c, loudness(c))));
 });
+const loudness = (pcm: Int16Array) => Math.sqrt(pcm.reduce((n, s) => n + (s / 32768) ** 2, 0) / pcm.length);
+/** Tests feed recordings instead of the room. */
+let micMuted = false;
 const mic = new Mic((b64, pcm, rms) => {
+  if (micMuted) return;
   if (live) {
-    client?.sendAudio(b64);
-    perception.speech.push(pcm, rms, player.speaking);
-  } else wake.feed(pcm);
+    client?.sendAudio(b64, pcm, rms);
+    if (local?.speaker.speaking) wake.feed(pcm);
+    perception.speech.push(pcm, rms, speaking());
+  } else if (!speaking()) wake.feed(pcm); // asleep: don't be woken by our own voice
 });
 
 const wakeEnabled = () => cfg?.wakeWord !== false;
@@ -91,7 +106,7 @@ function shutdownAfterSpeech(restart = false) {
   let quietSince = 0;
   const tick = setInterval(() => {
     const now = Date.now();
-    quietSince = player.speaking ? 0 : quietSince || now;
+    quietSince = speaking() ? 0 : quietSince || now;
     if ((now - t0 > 1500 && quietSince && now - quietSince > 700) || now - t0 > 8000) {
       clearInterval(tick);
       restart ? hud.restart() : hud.quit();
@@ -102,8 +117,8 @@ function shutdownAfterSpeech(restart = false) {
 function orbState(): OrbState {
   if (liveState === 'error') return 'error';
   if (liveState !== 'live') return 'offline';
-  if (busy) return 'thinking';
-  if (player.speaking) return 'speaking';
+  if (busy || thinking) return 'thinking';
+  if (speaking()) return 'speaking';
   if (live) return 'listening';
   return 'idle';
 }
@@ -111,8 +126,8 @@ function orbState(): OrbState {
 function statusText(): string {
   switch (liveState) {
     case 'live':
-      return busy ? 'EXECUTING' : player.speaking ? 'SPEAKING' : live ? 'LISTENING' : mic.active ? `ASLEEP · SAY "${persona(cfg).name}"` : 'STANDBY';
-    case 'connecting': return 'CONNECTING';
+      return busy ? 'EXECUTING' : thinking ? 'THINKING' : speaking() ? 'SPEAKING' : live ? 'LISTENING' : mic.active ? `ASLEEP · SAY "${persona(cfg).name}"` : 'STANDBY';
+    case 'connecting': return local ? 'LOADING MODEL' : 'CONNECTING';
     case 'reconnecting': return 'RE-LINKING';
     case 'error': return 'FAULT';
     default: return 'OFFLINE';
@@ -140,86 +155,166 @@ async function setMic(on: boolean) {
   setFlag('btn-mic', live);
 }
 
+/** Sends the screen to Gemini; unchanged frames are skipped unless force is set. */
+async function pushFrame(force = false) {
+  if (!client?.isLive || local) return;
+  try {
+    const f = await hud.screenFrame(force);
+    if (f) client.sendImage(f.data, f.mimeType);
+  } catch {}
+}
+
 async function setVision(on: boolean) {
   clearInterval(visionTimer);
   visionTimer = 0;
+  if (on && local) {
+    toast('Offline mode', 'The local model looks at your screen when a task needs it, instead of watching all the time.', 'info', 6);
+    on = false;
+  }
   if (on) {
-    const push = async () => {
-      if (!client?.isLive) return;
-      try {
-        const f = await hud.screenFrame();
-        client.sendImage(f.data, f.mimeType);
-      } catch {}
-    };
-    push();
-    visionTimer = window.setInterval(push, 1000);
+    pushFrame(true);
+    visionTimer = window.setInterval(pushFrame, 1000);
     toast('Vision online', 'Streaming your screen to JARVIS at 1 fps', 'info', 3);
   }
   setFlag('btn-vision', on);
 }
 
 // ---------------- Session ----------------
-async function startSession() {
+/** Offline when the user chose it, or when Gemini can't be used right now. */
+async function pickEngine(): Promise<LocalInfo | null> {
+  if (cfg.engine === 'cloud') return null;
+  const cloudOk = cfg.engine === 'auto' && !!cfg.apiKey && !cloudRejected && (await hud.online());
+  if (cloudOk) return null;
+  const info = await hud.local.detect(true);
+  if (info.available) return info;
+  hud.log('warn', 'local', info.reason);
+  if (cfg.engine === 'local') toast('Offline mode unavailable', info.reason, 'error', 12);
+  return null;
+}
+
+let fallingBack = false;
+/** Gemini dropped out: carry on with the local model if there is one. */
+async function fallBack(why: string) {
+  if (cfg.engine !== 'auto' || local || fallingBack) return;
+  fallingBack = true;
+  try {
+    const info = await hud.local.detect(true);
+    if (!info.available) return;
+    toast('Switching to offline mode', why, 'warning', 8);
+    await startSession(info);
+  } finally {
+    fallingBack = false;
+  }
+}
+
+/** Back online: return to Gemini, but never in the middle of something. */
+async function comeBack() {
+  if (!local || cfg.engine !== 'auto' || !cfg.apiKey || cloudRejected || busy || thinking || speaking()) return;
+  if (await hud.online()) {
+    toast('Back online', 'Reconnecting to Gemini', 'success', 4);
+    await startSession(null);
+  }
+}
+
+let stoppedAt = 0;
+let hushed = false;
+/** A fresh instruction lifts STOP / hands the mouse back to JARVIS. */
+function newInstruction() {
+  hushed = false;
+  if (performance.now() - stoppedAt > 900) hud.beginTask(); // not the tail of the sentence before STOP
+}
+
+let sessionNo = 0;
+async function startSession(engine?: LocalInfo | null) {
+  const offline = engine === undefined ? await pickEngine() : engine;
   const mainTools = await hud.toolManifest();
   const dispatcher = new Dispatcher(mainTools, [...uiTools(controls), ...layoutTools(), ...perceptionTools(perception)], {
     autoApprove: () => cfg.autoApprove,
-    sendImage: (b64, mime) => client?.sendImage(b64, mime),
+    sendImage: (b64, mime) => client?.sendImage(b64, mime, true),
     onBusy: (b) => (busy = b),
+    onActed: () => visionTimer && pushFrame(true), // show Gemini the result straight away
   });
 
   client?.close();
-  client = new LiveClient(
-    {
-      apiKey: cfg.apiKey,
-      model: cfg.model,
-      voice: cfg.voice,
-      systemInstruction: async () => systemPrompt(cfg, await hud.bootContext().catch(() => undefined)),
-      declarations: toDeclarations(dispatcher.manifests),
+  local = null;
+  drops = 0;
+  hud.local.setActive(!!offline);
+  if (offline) setVision(false);
+  const me = ++sessionNo;
+  const callbacks: LiveCallbacks = {
+    onState: (s, detail) => {
+      if (me !== sessionNo) return; // late news from a connection that was already replaced
+      const prev = liveState;
+      liveState = s;
+      if (s === 'live' && prev !== 'live') {
+        drops = 0;
+        local ? toast('Offline mode ready', `${local.model.name} · nothing leaves this PC`, 'success', 5) : toast('Link established', `${cfg.model} · ${dispatcher.manifests.length} tools armed`, 'success', 3);
+      }
+      if (s === 'error') {
+        toast(local ? 'Local model error' : 'Gemini Live error', detail ?? '', 'error', 10);
+        hud.log('error', local ? 'local' : 'gemini-live', detail ?? 'session error', { model: cfg.model });
+        if (!local && /credits are used up|key was rejected|not available to this key/.test(detail ?? '')) cloudRejected = true;
+        if (!local && (cloudRejected || /quota/i.test(detail ?? ''))) fallBack('Gemini is not available right now.');
+      }
+      if (s === 'reconnecting' && (++drops >= 3 || !navigator.onLine)) fallBack('The connection to Gemini was lost.');
+      if (s === 'reconnecting' && detail) hud.log('warn', 'gemini-live', `reconnecting: ${detail}`);
     },
-    {
-      onState: (s, detail) => {
-        const prev = liveState;
-        liveState = s;
-        if (s === 'live' && prev !== 'live') toast('Link established', `${cfg.model} · ${dispatcher.manifests.length} tools armed`, 'success', 3);
-        if (s === 'error') {
-          toast('Gemini Live error', detail ?? '', 'error', 10);
-          hud.log('error', 'gemini-live', detail ?? 'session error', { model: cfg.model });
-        }
-        if (s === 'reconnecting' && detail) hud.log('warn', 'gemini-live', `reconnecting: ${detail}`);
-      },
-      onAudio: (b64) => {
-        if (awaitingFirstAudio && userSpokeAt) {
-          $('#latency').textContent = `${Math.round(performance.now() - userSpokeAt)}ms`;
-          awaitingFirstAudio = false;
-        }
-        player.play(b64);
-      },
-      onInterrupted: () => player.interrupt(),
-      onInputText: (t) => {
-        turn.user += t;
-        subtitleNewUserTurn();
-        subtitle('user', t);
-        lastSpeech = Date.now();
-        userSpokeAt = performance.now();
-        awaitingFirstAudio = true;
-      },
-      onOutputText: (t) => {
-        turn.ai += t;
-        subtitle('ai', t);
-      },
-      onTurnComplete: () => {
-        subtitleTurnEnd();
-        saveTurn();
-      },
-      onToolCall: async (calls) => {
-        turn.tools.push(...calls.map((c) => c.name ?? ''));
-        const responses = await dispatcher.handle(calls);
-        client?.sendToolResponses(responses);
-      },
-      onToolCancel: (ids) => dispatcher.cancel(ids),
+    onAudio: (b64) => {
+      if (awaitingFirstAudio && userSpokeAt) {
+        $('#latency').textContent = `${Math.round(performance.now() - userSpokeAt)}ms`;
+        awaitingFirstAudio = false;
+      }
+      if (!hushed) player.play(b64);
     },
-  );
+    onInterrupted: () => player.interrupt(),
+    onInputText: (t) => {
+      newInstruction();
+      turn.user += t;
+      subtitleNewUserTurn();
+      subtitle('user', t);
+      lastSpeech = Date.now();
+      userSpokeAt = performance.now();
+      awaitingFirstAudio = true;
+    },
+    onOutputText: (t) => {
+      if (hushed) return;
+      turn.ai += t;
+      subtitle('ai', t);
+    },
+    onTurnComplete: () => {
+      hushed = false;
+      turnDone();
+      subtitleTurnEnd();
+      saveTurn();
+    },
+    onToolCall: async (calls) => {
+      turn.tools.push(...calls.map((c) => c.name ?? ''));
+      const responses = await dispatcher.handle(calls);
+      client?.sendToolResponses(responses);
+    },
+    onToolCancel: (ids) => dispatcher.cancel(ids),
+  };
+  if (offline) {
+    client = local = new LocalClient({ info: offline, config: () => cfg, wake, onThinking: (b) => (thinking = b), onSleep: () => setMic(false), onControl, deaf: () => perception.learningVoice, speakerNote }, callbacks);
+    toast('Offline mode', `Loading ${offline.model!.name} on this PC`, 'info', 6);
+  } else {
+    client = new LiveClient(
+      {
+        apiKey: cfg.apiKey,
+        model: cfg.model,
+        voice: cfg.voice,
+        systemInstruction: async () => systemPrompt(cfg, await hud.bootContext().catch(() => undefined)),
+        declarations: toDeclarations(dispatcher.manifests),
+      },
+      callbacks,
+    );
+  }
+  applyBranding();
+  // Fetch both languages now, so the first sentence already sounds natural.
+  if (offline) for (const lang of ['en', 'ur'] as const) hud.voice.prepare(lang, persona(cfg).gender).catch(() => {});
   await client.connect();
+  // After the model: loading everything at once makes the first commands slow.
+  if (offline) hud.voice.ears().catch(() => {});
 }
 
 /** The current exchange, saved to conversation memory when the model finishes its turn. */
@@ -233,19 +328,21 @@ function saveTurn() {
 }
 
 function sendTyped(text: string) {
+  if (!wantsHindi(text)) text = toUrduScript(text);
   if (!text.trim()) return;
-  if (!client?.isLive) return toast('Not connected', 'Waiting for the Gemini Live link…', 'warning');
+  if (!client?.isLive) return toast('Not connected', local ? 'The local model is not ready.' : 'Waiting for the Gemini Live link…', 'warning');
   turn.user += text;
   subtitleNewUserTurn();
   subtitle('user', text, false);
   userSpokeAt = performance.now();
   awaitingFirstAudio = true;
+  newInstruction();
   client.sendText(text);
 }
 
 /** Top-bar name follows the persona: J.A.R.V.I.S, F.R.I.D.A.Y or the custom name. */
 function applyBranding() {
-  $('#model').textContent = cfg.model.toUpperCase();
+  $('#model').textContent = (local ? `${local.model.name} · OFFLINE` : cfg.model).toUpperCase();
   const name = persona(cfg).name.toUpperCase();
   const brand = name.length <= 9 && /^[A-Z]+$/.test(name) ? name.split('').join('.') : name;
   const el = document.querySelector('#topbar .brand')!;
@@ -255,15 +352,94 @@ function applyBranding() {
 
 // ---------------- Settings ----------------
 /** Open the settings form; on save, apply the new key/model/voice and reconnect immediately. */
-async function settings(firstRun = false) {
-  const saved = await openSettings(cfg, firstRun);
+async function settings(firstRun = false, page?: SettingsPage) {
+  const saved = await openSettings(cfg, firstRun, page);
   if (!saved) return;
-  const keys: (keyof AppConfig)[] = ['apiKey', 'model', 'voice', 'userTitle', 'persona', 'assistantName', 'gender', 'personality'];
-  const reconnect = firstRun || (saved as any)._reconnect || keys.some((k) => saved[k] !== cfg[k]);
+  const changed = (Object.keys(saved) as (keyof AppConfig)[]).filter((k) => saved[k] !== cfg[k]);
+  const reconnect = firstRun || (saved as any)._reconnect || needsReconnect(changed);
   cfg = saved;
+  cloudRejected = false;
   applyBranding();
-  if (!firstRun) toast('Settings saved', reconnect ? `Reconnecting with ${cfg.model}…` : 'Applied.', 'success', 3);
-  if (reconnect && !firstRun) await startSession();
+  if (!firstRun) toast('Settings saved', reconnect ? 'Reconnecting…' : 'Applied.', 'success', 3);
+  if (firstRun) return;
+  if (reconnect) await startSession();
+  else {
+    local?.refresh();
+    wakeSettingChanged(changed);
+  }
+}
+
+/** A new engine, model or key needs a new session. Gemini also reads its name, voice and style only when connecting. */
+function needsReconnect(keys: (keyof AppConfig)[]) {
+  const always: (keyof AppConfig)[] = ['apiKey', 'engine', 'localModel'];
+  const gemini: (keyof AppConfig)[] = ['model', 'voice', 'userTitle', 'persona', 'assistantName', 'gender', 'personality', 'replyLength'];
+  return keys.some((k) => always.includes(k) || (!local && gemini.includes(k)));
+}
+
+function wakeSettingChanged(keys: (keyof AppConfig)[]) {
+  if (!keys.some((k) => k === 'wakeWord' || k === 'persona' || k === 'assistantName')) return;
+  if (wakeEnabled()) sleepListen(); // also teaches the wake listener a new name
+  else if (!live) mic.stop();
+}
+
+let applying = 0;
+/** JARVIS changed its own settings: use them, after it has finished its sentence. */
+async function settingsChanged(keys: (keyof AppConfig)[]) {
+  const saved = await hud.getConfig();
+  cfg = saved;
+  if (local && keys.some((k) => k === 'gender' || k === 'persona')) local.speaker.gender = persona(cfg).gender as 'male' | 'female';
+  applyBranding();
+  wakeSettingChanged(keys);
+  if (!keys.length) return;
+  const me = ++applying;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 30000 && (Date.now() - t0 < 600 || busy || thinking || speaking() || turn.ai || turn.user)) await new Promise((r) => setTimeout(r, 150));
+  if (needsReconnect(keys)) pendingReconnect = true;
+  if (me !== applying) return; // a later change will apply everything
+  if (pendingReconnect) {
+    pendingReconnect = false;
+    cloudRejected = false;
+    await startSession();
+  } else await local?.refresh();
+}
+let pendingReconnect = false;
+let voicePct = 0;
+
+/** "(Sara is speaking.)" for the model, waiting briefly for the check that is still running. */
+async function speakerNote() {
+  await Promise.race([perception.checking, new Promise((r) => setTimeout(r, 500))]);
+  const s = perception.speaker;
+  return s?.name && Date.now() - s.at < 8000 ? `\n(${s.name} is speaking.)` : '';
+}
+
+async function learnVoice(name?: string) {
+  if (!name) {
+    const known = (await hud.memory.relevant('what is my name').catch(() => [])).map((m) => m.text.match(/user's name is ([^.]+)/i)?.[1]).find(Boolean);
+    if (!known) return local?.tell('Tell me your name first. Say: my name is, and then your name. Then say: remember my voice.');
+    name = known;
+  }
+  const done = perception.learnVoice(name);
+  if (!live) await setMic(true);
+  local?.tell(`All right, ${name}. Please talk to me for about ten seconds. Tell me about your day.`);
+  toast('Learning your voice', 'Talk normally for about ten seconds.', 'info', 10);
+  const result = await done;
+  if (result) local?.tell(result);
+}
+
+function onControl(c: 'settings' | 'memory' | 'learn' | 'voice', name?: string) {
+  if (c === 'voice') return void learnVoice(name);
+  if (c !== 'learn') return void settings(false, c === 'memory' ? 'Memory' : undefined);
+  hud.memory.learnFile().then(
+    (r) => r && toast('Learned', `${r.learned} · ask me about it`, 'success', 6),
+    (e) => toast('Could not learn that', errorText(e), 'error', 8),
+  );
+}
+const errorText = (e: any) => String(e?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+function modelDownload(e: Extract<AppEvent, { type: 'model-download' }>) {
+  if (e.error) return toast('Download failed', `${e.name}: ${e.error}`, 'error', 12);
+  if (!e.done) return toast('Downloading model', `${e.name} · ${e.pct}%`, 'info', 5);
+  toast('Model ready', `${e.name} is downloaded. Say "use ${e.name.split(':')[0]}" to switch to it.`, 'success', 12);
 }
 
 // ---------------- Wiring ----------------
@@ -307,13 +483,41 @@ function wireUi() {
     if (a === 'toggle-vision') setVision(!visionTimer);
     if (a === 'toggle-hud') controls.setMini(false);
   });
+  const stopBtn = h('button', { id: 'stop-task', 'data-hit': true, title: 'Or press Esc twice' }, '■ STOP');
+  stopBtn.onclick = () => hud.stopTask();
+  document.body.append(stopBtn);
+  setInterval(() => stopBtn.classList.toggle('show', busy || (!!local && thinking)), 150);
+
   hud.onFx((e) => {
+    if (e.type === 'draw') draw(e);
+    if (e.type === 'review') review(e.label, e.seconds);
+    if (e.type === 'ask') confirmAction(e.title, e.detail).then((ok) => hud.answer(e.id, ok));
+    if (e.type === 'control') {
+      const working = busy || thinking || speaking();
+      stoppedAt = performance.now();
+      clearDrawings();
+      denyOpenConfirm();
+      if (e.kind === 'stop' || local) local?.interrupt();
+      if (e.kind === 'stop') {
+        player.interrupt();
+        hushed = !local && working;
+      }
+      if (working) toast(e.kind === 'stop' ? 'Stopped' : 'You have control', e.kind === 'stop' ? 'Tell me what to do next.' : 'I let go of the mouse. Tell me when to continue.', 'warning', 4);
+    }
     if (e.type === 'click' || e.type === 'move') rippleAt(e.x, e.y, e.type);
     if (e.type === 'scan') scanFx(e.boxes);
     if (e.type === 'target') markRegion(e.box, e.label, 3);
     if (e.type === 'type') typingFx(e.text);
   });
   hud.onEvent((e) => {
+    if (e.type === 'settings') return void settingsChanged(e.keys);
+    if (e.type === 'memory') return void local?.refresh();
+    if (e.type === 'voice-download') {
+      if (e.pct % 25 === 0 && e.pct !== voicePct) toast('Natural voice', e.pct < 100 ? `Downloading ${e.pct}%` : 'Downloaded', 'info', 3);
+      voicePct = e.pct;
+      return;
+    }
+    if (e.type === 'model-download') return modelDownload(e);
     if (e.type === 'notice') {
       toast(e.title, e.text, 'warning', 20);
       return;
@@ -343,6 +547,7 @@ function wireUi() {
     $('#status').textContent = statusText();
     $('#status').dataset.state = orbState();
     $('#clock').textContent = new Date().toLocaleTimeString([], { hour12: false });
+    if (local && live && speaking()) lastSpeech = Date.now();
     if (live && mic.level > 0.02) lastSpeech = Date.now();
     if (live && Date.now() - lastSpeech > IDLE_MIC_TIMEOUT) {
       setMic(false);
@@ -401,6 +606,48 @@ async function hudDemo() {
   }
 };
 
+/** Self-test hooks: what the assistant is, ask it something in text, or let it hear a recording. */
+let turnDone = () => {};
+(window as any).__cfg = () => ({ ...cfg, apiKey: undefined });
+(window as any).__assistant = () => ({ ready: liveState === 'live', offline: !!local, model: local?.model.name, speaking: speaking(), voice: local?.speaker.lastVoice });
+const testTurn = (start: () => void) =>
+  new Promise((resolve) => {
+    micMuted = true;
+    const t0 = performance.now();
+    let first = 0;
+    const watch = setInterval(() => (first ||= speaking() ? Math.round(performance.now() - t0) : 0), 30);
+    const finish = () => {
+      clearInterval(watch);
+      clearTimeout(t);
+      turnDone = () => {};
+      resolve({ ms: Math.round(performance.now() - t0), first_ms: first, heard: turn.user, vosk: local?.lastRough, text: turn.ai, tools: [...turn.tools] });
+    };
+    const t = setTimeout(finish, 90000);
+    turnDone = finish;
+    start();
+  });
+(window as any).__noise = async (b64: string) => {
+  const pcm = new Int16Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+  for (let i = 0; i < pcm.length + 512 * 30; i += 512) {
+    const c = i < pcm.length ? pcm.slice(i, i + 512) : new Int16Array(512);
+    client?.sendAudio('', c, loudness(c));
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+(window as any).__ask = (text: string) => testTurn(() => sendTyped(text));
+(window as any).__hear = (b64: string) =>
+  testTurn(async () => {
+    local?.speaker.stop();
+    await new Promise((r) => setTimeout(r, 500));
+    const pcm = new Int16Array(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer);
+    const silence = new Int16Array(512);
+    for (let i = 0; i < pcm.length + 512 * 30; i += 512) {
+      const c = i < pcm.length ? pcm.slice(i, i + 512) : silence;
+      client?.sendAudio('', c, loudness(c));
+      await new Promise((r) => setTimeout(r, 28));
+    }
+  });
+
 /** Self-test hook: load the face models and run detection on a blank image (expects 0 faces). */
 (window as any).__faceTest = async () => {
   try {
@@ -418,6 +665,21 @@ async function hudDemo() {
 };
 
 
+/** No key is fine when a local model exists. Otherwise ask for a key, but keep looking for a local model. */
+async function firstConnection() {
+  if (cfg.apiKey || (cfg.engine !== 'cloud' && (await hud.local.detect(true)).available)) return;
+  let timer = 0;
+  const appeared = new Promise<void>((resolve) => {
+    timer = window.setInterval(async () => {
+      if (cfg.engine === 'cloud' || !(await hud.local.detect(false)).available) return;
+      document.querySelector('.settings')?.remove();
+      resolve();
+    }, 8000);
+  });
+  await Promise.race([settings(true), appeared]);
+  clearInterval(timer);
+}
+
 async function boot() {
   hydrateIcons();
   restoreHudLayout();
@@ -425,7 +687,7 @@ async function boot() {
   initPanels();
   const orb = new Orb($('#orb') as HTMLCanvasElement, () => ({
     mic: mic.level,
-    voice: player.speaking ? player.level() : 0,
+    voice: local?.speaker.speaking ? local.speaker.level() : player.speaking ? player.level() : 0,
     spectrum: player.speaking ? player.spectrum() : null,
   }));
   setInterval(() => (orb.state = orbState()), 100);
@@ -438,8 +700,10 @@ async function boot() {
   $('#btn-mic').title = `Microphone${hint(keys.mic)}`;
   $('#btn-vision').title = `Stream screen${hint(keys.vision)}`;
   $('#btn-hide').title = `Hide${hint(keys.hud)}`;
-  if (!cfg.apiKey) await settings(true);
+  await firstConnection();
   await startSession();
+  setInterval(comeBack, 45_000);
+  addEventListener('online', () => setTimeout(comeBack, 2000));
   sleepListen(); // listen locally for the name until the user wakes JARVIS
 }
 

@@ -1,5 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { validateArgs } from '../../shared/schema';
+import { guard, INPUT_TOOLS } from '../guard';
+import { settle, snapshot } from '../settle';
 import { log } from '../logger';
 import type { JSONSchema, ToolImage, ToolManifest, ToolResult } from '../../shared/types';
 
@@ -12,6 +14,8 @@ export interface ToolContext {
    * happens to cover the target can never swallow the AI's click.
    */
   passthrough: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** Ask the user to approve something on the HUD (no answer = no). */
+  ask: (title: string, detail: string) => Promise<boolean>;
 }
 
 export interface ToolDef<A = any> {
@@ -22,6 +26,9 @@ export interface ToolDef<A = any> {
   timeoutMs?: number;
   run: (args: A, ctx: ToolContext) => unknown | Promise<unknown>;
 }
+
+/** After these, the model is told whether the screen changed, so it needn't look again to check. */
+const REPORTS_CHANGE = new Set(['mouse_click', 'press_keys', 'type_text', 'click_element', 'locate_on_screen', 'click_text', 'type_into']);
 
 const tools = new Map<string, ToolDef>();
 
@@ -67,24 +74,30 @@ export async function execute(name: string, rawArgs: unknown, ctx: ToolContext):
   const v = validateArgs(def.parameters, rawArgs ?? {});
   if (!v.ok) return { ok: false, error: `Invalid arguments: ${v.errors.join('; ')}`, ms: ms() };
 
+  const input = INPUT_TOOLS.has(name);
   const limit = def.timeoutMs ?? 20000;
+  const stop = guard.watch(input);
   let timer: NodeJS.Timeout | undefined;
   try {
+    guard.check(input);
+    const before = REPORTS_CHANGE.has(name) ? snapshot() : null;
     const timeout = new Promise<never>((_, rej) => {
       timer = setTimeout(() => rej(new Error(`Timed out after ${limit}ms`)), limit);
     });
-    let out: any = await Promise.race([Promise.resolve(def.run(v.value, ctx)), timeout]);
+    let out: any = await Promise.race([Promise.resolve(def.run(v.value, ctx)), timeout, stop.promise]);
     let image: ToolImage | undefined;
     if (out && typeof out === 'object' && '__image' in out) {
       const { __image, ...rest } = out;
       image = __image;
       out = rest;
     }
+    if (before && out && typeof out === 'object') out = { ...out, screen: await settle(before) };
     return { ok: true, result: out ?? 'done', image, ms: ms() };
   } catch (e: any) {
-    log('error', `tool:${name}`, e?.message ?? String(e), { args: v.value, stack: e?.stack?.split('\n').slice(0, 4).join(' | ') });
+    if (!guard.state) log('error', `tool:${name}`, e?.message ?? String(e), { args: name === 'remember' ? '(private)' : v.value, stack: e?.stack?.split('\n').slice(0, 4).join(' | ') });
     return { ok: false, error: e?.message ?? String(e), ms: ms() };
   } finally {
     clearTimeout(timer);
+    stop.done();
   }
 }

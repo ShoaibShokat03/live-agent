@@ -5,6 +5,7 @@ import { isMac } from '../native/mac';
 import { liveRect, pressElement, scanElements, setElementText, type Element } from '../native/elements';
 import { captureScreen, locate } from '../vision';
 import { appWindows, ensureAppForeground, findWindows } from './windows';
+import { beforeClick } from './review';
 import { obj, type ToolContext, type ToolDef } from './registry';
 import type { JSONSchema } from '../../shared/types';
 
@@ -12,7 +13,7 @@ import type { JSONSchema } from '../../shared/types';
 interface Scanned { id: number; el: Element; window: string }
 let lastScan = new Map<number, Scanned>();
 
-async function resolveTarget(target: string): Promise<{ hwnd: number | null; title: string }> {
+export async function resolveTarget(target: string): Promise<{ hwnd: number | null; title: string }> {
   const t = target.trim().toLowerCase();
   const foreground = t === 'foreground' || t === 'active' || !t;
   if (isMac) {
@@ -45,10 +46,11 @@ async function resolveTarget(target: string): Promise<{ hwnd: number | null; tit
 const center = (e: Element) => ({ x: e.x + e.w / 2, y: e.y + e.h / 2 });
 
 /** Glide + click at a physical point with the HUD click-through, plus a visual ripple. */
-async function clickPhysical(ctx: ToolContext, px: number, py: number, button: Button, clicks: number) {
+async function clickPhysical(ctx: ToolContext, px: number, py: number, button: Button, clicks: number, label = '') {
   const n = toNormalized(px, py);
   await ctx.passthrough(async () => {
     await glide(px, py);
+    await beforeClick(ctx, label);
     ctx.emit('fx', { type: 'click', x: n.x, y: n.y, button });
     await click(button, clicks);
   });
@@ -122,9 +124,11 @@ export const uiTools: ToolDef[] = [
       },
       ['id'],
     ),
+    timeoutMs: 75000, // may wait for the user's approval
     async run({ id, action }, ctx) {
       const s = lastScan.get(id);
       if (!s) throw new Error(`No element #${id} in the last scan — call scan_ui again`);
+      if (action === 'invoke') await beforeClick(ctx, s.el.n);
       if (action === 'invoke') return { invoked: s.el.n || s.el.t, via: await pressElement(s.el, ctx.passthrough) };
       // Use the live rect: the window may have moved/scrolled since the scan.
       const c = center(await liveRect(s.el));
@@ -133,7 +137,7 @@ export const uiTools: ToolDef[] = [
         return { hovered: s.el.n || s.el.t };
       }
       const [button, clicks] = toButton(action);
-      const n = await clickPhysical(ctx, c.x, c.y, button, clicks);
+      const n = await clickPhysical(ctx, c.x, c.y, button, clicks, s.el.n);
       return { clicked: s.el.n || s.el.t, type: s.el.t, at: n, action };
     },
   },
@@ -167,7 +171,7 @@ export const uiTools: ToolDef[] = [
       },
       ['description'],
     ),
-    timeoutMs: 40000,
+    timeoutMs: 120000,
     async run({ description, action }, ctx) {
       const r = await locate(description);
       if (!r.found || !r.box || !r.center) return { found: false, reason: r.reason };
@@ -179,7 +183,7 @@ export const uiTools: ToolDef[] = [
         return { found: true, hovered: r.label || description, center: r.center };
       }
       const [button, clicks] = toButton(action);
-      await clickPhysical(ctx, p.x, p.y, button, clicks);
+      await clickPhysical(ctx, p.x, p.y, button, clicks, r.label || description);
       return { found: true, clicked: r.label || description, center: r.center, box: r.box, action };
     },
   },

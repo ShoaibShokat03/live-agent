@@ -5,6 +5,10 @@ import { hud } from '../bridge';
 import { confirmAction, logEnd, logStart } from '../hud/overlays';
 import type { UiTool } from './ui-tools';
 
+/** These share the mouse, keyboard or one app's state, so calls sent together run in the given order. */
+const IN_ORDER =
+  /^(mouse_|web_|type_|press_keys|click_|set_element_text|locate_on_screen|scan_ui|read_screen|look_at_screen|open_app|open_url|window_control|arrange_windows|handle_popup|browser_control|wait|guide_user|write_file|(copy|move|delete)_path|create_folder|run_command)/;
+
 const MAX_RESULT_CHARS = 12000;
 
 /** Keep tool outputs small: the model pays for every token and latency grows with size. */
@@ -18,13 +22,15 @@ function compact(value: unknown): unknown {
 export interface DispatcherHooks {
   autoApprove: () => boolean;
   sendImage: (b64: string, mimeType: string) => void;
+  /** Runs after each tool that acts on the screen. */
+  onActed?: () => void;
   onBusy: (busy: boolean) => void;
 }
 
 /**
  * Unified tool router. Every call — main-process (OS) or renderer (HUD) — goes through
  * the same pipeline: lookup → validate → confirm (if dangerous) → execute → log → respond.
- * Calls in one batch run in parallel.
+ * Calls in one batch run in parallel, except screen and file actions, which run in order.
  */
 export class Dispatcher {
   private specs = new Map<string, ToolManifest>();
@@ -54,7 +60,23 @@ export class Dispatcher {
     this.inflight += calls.length;
     this.hooks.onBusy(true);
     try {
-      const responses = await Promise.all(calls.map((c) => this.runOne(c)));
+      let queue: Promise<unknown> = Promise.resolve();
+      let broken = '';
+      const responses = await Promise.all(
+        calls.map((c) => {
+          if (!IN_ORDER.test(c.name ?? '')) return this.runOne(c);
+          const p = queue.then(async () => {
+            // Later steps were planned for a screen that never appeared, so don't click blindly.
+            if (broken) return { id: c.id, name: c.name, response: { error: `Skipped: the earlier step ${broken} failed. Check the screen and plan again.` } };
+            const r = await this.runOne(c);
+            if ((r.response as any)?.error) broken = c.name ?? '';
+            this.hooks.onActed?.();
+            return r;
+          });
+          queue = p;
+          return p;
+        }),
+      );
       return responses.filter((r) => !this.cancelled.has(r.id ?? ''));
     } finally {
       this.inflight -= calls.length;

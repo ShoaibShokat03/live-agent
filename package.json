@@ -10,6 +10,7 @@
     "start": "node build.mjs && electron .",
     "dev": "node build.mjs --watch",
     "selftest": "node build.mjs && node scripts/selftest.mjs",
+    "offlinetest": "node build.mjs && node scripts/selftest.mjs --offline",
     "dist": "node build.mjs && electron-builder --win nsis --x64",
     "icon": "node scripts/make-icon.mjs",
     "dist:win": "node build.mjs && electron-builder --win nsis --x64",
@@ -20,7 +21,10 @@
     "@huggingface/transformers": "^4.3.1",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "koffi": "^3.3.3",
-    "playwright-core": "^1.64.1"
+    "playwright-core": "^1.64.1",
+    "sherpa-onnx-node": "1.13.8",
+    "unbzip2-stream": "1.4.3",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "@google/genai": "^2.28.0",
@@ -57,6 +61,7 @@
       "node_modules/@koromix/**",
       "node_modules/onnxruntime-node/**",
       "node_modules/sharp/**",
+      "node_modules/sherpa-onnx-*/**",
       "node_modules/@img/**"
     ],
     "win": {

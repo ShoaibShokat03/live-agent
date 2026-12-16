@@ -7,7 +7,7 @@
  * Also ~10x faster than Electron's desktopCapturer.
  */
 import koffi from 'koffi';
-import { nativeImage, type NativeImage } from 'electron';
+import { nativeImage, screen, type NativeImage } from 'electron';
 
 let g: ReturnType<typeof bind> | null = null;
 
@@ -21,10 +21,36 @@ function bind() {
     CreateCompatibleBitmap: gdi32.func('intptr_t __stdcall CreateCompatibleBitmap(intptr_t hdc, int w, int h)'),
     SelectObject: gdi32.func('intptr_t __stdcall SelectObject(intptr_t hdc, intptr_t obj)'),
     BitBlt: gdi32.func('bool __stdcall BitBlt(intptr_t dst, int x, int y, int w, int h, intptr_t src, int sx, int sy, uint32_t rop)'),
+    StretchBlt: gdi32.func('bool __stdcall StretchBlt(intptr_t dst, int x, int y, int w, int h, intptr_t src, int sx, int sy, int sw, int sh, uint32_t rop)'),
+    SetStretchBltMode: gdi32.func('int __stdcall SetStretchBltMode(intptr_t hdc, int mode)'),
     GetDIBits: gdi32.func('int __stdcall GetDIBits(intptr_t hdc, intptr_t hbm, uint32_t start, uint32_t lines, void *bits, void *bmi, uint32_t usage)'),
     DeleteObject: gdi32.func('bool __stdcall DeleteObject(intptr_t obj)'),
     DeleteDC: gdi32.func('bool __stdcall DeleteDC(intptr_t hdc)'),
   };
+}
+
+const THUMB_W = 256, THUMB_H = 144;
+
+/** Tiny BGRA copy of the whole primary screen: a few ms, enough to tell whether anything changed. */
+export function gdiThumb(): Buffer {
+  g ??= bind();
+  const api = g;
+  const { width, height } = screen.getPrimaryDisplay().size;
+  const k = screen.getPrimaryDisplay().scaleFactor;
+  const dc = api.GetDC(0);
+  const mem = api.CreateCompatibleDC(dc);
+  const bmp = api.CreateCompatibleBitmap(dc, THUMB_W, THUMB_H);
+  const old = api.SelectObject(mem, bmp);
+  try {
+    api.SetStretchBltMode(mem, 4); // HALFTONE: averages pixels, so small text changes still show
+    if (!api.StretchBlt(mem, 0, 0, THUMB_W, THUMB_H, dc, 0, 0, Math.round(width * k), Math.round(height * k), SRCCOPY)) throw new Error('StretchBlt failed');
+    return readPixels(api, mem, bmp, THUMB_W, THUMB_H);
+  } finally {
+    api.SelectObject(mem, old);
+    api.DeleteObject(bmp);
+    api.DeleteDC(mem);
+    api.ReleaseDC(0, dc);
+  }
 }
 
 const SRCCOPY = 0x00cc0020; // deliberately NOT | CAPTUREBLT (0x40000000)
@@ -65,7 +91,7 @@ export function gdiCapture(x: number, y: number, w: number, h: number): NativeIm
   return gdiGrab(x, y, w, h)();
 }
 
-function readBitmap(api: ReturnType<typeof bind>, memDC: number, bmp: number, w: number, h: number): NativeImage {
+function readPixels(api: ReturnType<typeof bind>, memDC: number, bmp: number, w: number, h: number): Buffer {
   const bmi = Buffer.alloc(44);
   bmi.writeUInt32LE(40, 0); // biSize
   bmi.writeInt32LE(w, 4);
@@ -75,5 +101,8 @@ function readBitmap(api: ReturnType<typeof bind>, memDC: number, bmp: number, w:
   const px = Buffer.alloc(w * h * 4);
   if (!api.GetDIBits(memDC, bmp, 0, h, px, bmi, 0)) throw new Error('GetDIBits failed');
   for (let i = 3; i < px.length; i += 4) px[i] = 255; // GDI leaves alpha at 0
-  return nativeImage.createFromBitmap(px, { width: w, height: h });
+  return px;
 }
+
+const readBitmap = (api: ReturnType<typeof bind>, memDC: number, bmp: number, w: number, h: number): NativeImage =>
+  nativeImage.createFromBitmap(readPixels(api, memDC, bmp, w, h), { width: w, height: h });

@@ -11,7 +11,7 @@ import { cosine, VOICE_MARGIN, VOICE_THRESHOLD } from './voiceprint';
 export interface Person {
   name: string;
   faces: number[][]; // 128-d face descriptors
-  voices: number[][]; // 512-d speaker embeddings
+  voices: number[][]; // speaker embeddings (192 numbers; older 512-number ones are ignored)
   created: string;
   updated: string;
 }
@@ -65,7 +65,9 @@ function upsert(name: string, mutate: (p: Person) => void) {
   return p;
 }
 
-export const listPeople = () => load().map((p) => ({ name: p.name, faceSamples: p.faces.length, voiceSamples: p.voices.length, since: p.created.slice(0, 10) }));
+const current = (p: Person) => p.voices.filter((v) => v.length === 192);
+
+export const listPeople = () => load().map((p) => ({ name: p.name, faceSamples: p.faces.length, voiceSamples: current(p).length, since: p.created.slice(0, 10) }));
 
 export const faceDb = () => load().filter((p) => p.faces.length).map((p) => ({ name: p.name, descriptors: p.faces }));
 
@@ -75,7 +77,7 @@ export function addFaces(name: string, descriptors: number[][]) {
 }
 
 export function addVoice(name: string, embedding: number[]) {
-  const p = upsert(name, (p) => (p.voices = [...p.voices, embedding].slice(-MAX_VOICES)));
+  const p = upsert(name, (p) => (p.voices = [...current(p), embedding].slice(-MAX_VOICES)));
   return { name: p.name, voiceSamples: p.voices.length };
 }
 
@@ -90,8 +92,8 @@ export function forgetPerson(name: string) {
 /** Best voice match with a margin over the runner-up (see VOICE_THRESHOLD notes). */
 export function matchVoice(embedding: number[]) {
   const scored = load()
-    .filter((p) => p.voices.length)
-    .map((p) => ({ name: p.name, score: Math.max(...p.voices.map((v) => cosine(v, embedding))) }))
+    .filter((p) => current(p).length)
+    .map((p) => ({ name: p.name, score: Math.max(...current(p).map((v) => cosine(v, embedding))) }))
     .sort((a, b) => b.score - a.score);
   const [best, second] = scored;
   const ok = !!best && best.score >= VOICE_THRESHOLD && best.score - (second?.score ?? 0) >= VOICE_MARGIN;

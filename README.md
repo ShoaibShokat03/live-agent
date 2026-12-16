@@ -111,7 +111,7 @@ Example prompts:
   2. `locate_on_screen` asks `gemini-3.8-flash` to find the target's bounding box on a full-resolution screenshot. Use it for web pages and custom UIs.
   3. Raw coordinates are the last resort.
   During every AI mouse action, the HUD is fully click-through, so its panels can't swallow clicks.
-- **Senses.** Webcam vision, face recognition (face-api on WebGL, 128-d descriptors), and speaker recognition (WavLM speaker-verification, fp32 ONNX). All of it runs on this PC. Face and voice data are encrypted with Windows data protection.
+- **Senses.** Webcam vision, face recognition (face-api on WebGL, 128-d descriptors), and speaker recognition (3D-Speaker CAM++, 28 MB, about 0.1 s per sentence, plus a man/woman hint). All of it runs on this PC. Face and voice data are encrypted with Windows data protection.
 - **Coordinates.** Everything uses Gemini's native **0–1000 normalized grid**. It is converted to physical pixels with DPI scaling, so clicks land correctly at any resolution.
 - **Long sessions.** Session-resumption handles, context-window compression and `goAway` handling hop to new connections seamlessly. Reconnects use exponential backoff, and auth/config errors stop the retries.
 - **Latency.** Mic chunks are 32 ms, the VAD is tuned aggressively (450 ms silence), playback uses a 30 ms jitter buffer, and barge-in flushes audio instantly. The `RESPONSE` field in the top bar shows measured voice-to-voice latency.
@@ -145,8 +145,7 @@ The tool is registered, validated, logged and exposed to Gemini automatically.
 
 ## Requirements and storage
 
-- **Voice recognition model:** ~400 MB, downloaded once on first voice enrollment into `.cache/models` next to the app (not your C: profile).
-- **RAM:** the voice model uses about 0.5 GB while loaded. It only loads after you enroll a voice.
+- **Small local models:** downloaded once into `.cache` next to the app (not your C: profile): natural voices about 60 MB each, voice recognition 28 MB, memory search 118 MB.
 - **Data:** your settings, memories and the face/voice database live in `%APPDATA%\jarvis-live` (Windows) or `~/Library/Application Support/jarvis-live` (macOS). JARVIS needs some free disk space to save them.
 
 ## Security
@@ -163,3 +162,39 @@ The tool is registered, validated, logged and exposed to Gemini automatically.
 - CI builds and smoke-tests the Mac version on a GitHub macOS runner. That runner can't grant Accessibility or Screen Recording, so mouse, vision and window control on a Mac are only exercised on a real machine.
 - Only the primary monitor is supported for clicks and vision.
 - The model ID comes from Google's current Live docs. To change it, set `GEMINI_MODEL` in `.env`.
+
+## Offline mode (no API key, no setup)
+
+Install [Ollama](https://ollama.com) and download a model that can hear, see and use tools: `ollama pull gemma4:e2b`.
+JARVIS finds it, starts Ollama if needed and picks the best model by itself.
+
+- **Automatic** (default): Gemini Live when there is a key and internet, otherwise the local model. It switches by itself if Gemini drops out, and back again later.
+- **Gemini only** / **Offline only**: choose in Settings → AI engine.
+- Everyday commands ("open chrome", "volume up", "chrome kholo", "timer 5 minutes") run instantly without any model.
+
+## Memory and knowledge
+
+- Say "remember that my car is a red Corolla", "my wife's name is Sara", "from now on answer in Urdu". Ask about it any time, in English or Urdu, in other words than you used. New facts replace old ones.
+- "Learn C:\\docs\\prices.pdf", or Settings → Memory, teaches it PDF, Word and text files.
+- "What do you know about me?", "forget about my car", "forget everything".
+- Only the few notes that fit a question are given to the model, so answers stay fast. Passwords, PINs and card numbers are refused. Everything is in `memory.json` in the app-data folder, on this PC. When Gemini is used, notes that help the answer are sent to it.
+
+## Changing its settings
+
+Click the gear for the full-screen settings, or just ask: "go offline", "use the fast model", "talk slower", "call me boss", "use a female voice", "give me detailed answers", "download the model qwen3:4b". Anything that makes it less private or less careful asks for a click first.
+
+## Voices
+
+- **Speaking:** natural English and Urdu voices, male and female, run inside JARVIS without internet. Urdu and Roman Urdu are answered in Urdu.
+- **Listening:** English commands are heard by Vosk, spoken Urdu by AI4Bharat's IndicConformer (made for Urdu, 460 MB), and unclear English by Whisper (about 510 MB); all downloaded once, all without internet.
+- **Who is talking:** say "remember my voice" and talk for ten seconds; after that it knows you. It is a convenience, not a lock: a recording can fool it.
+
+Credits: [IndicConformer](https://huggingface.co/ai4bharat/indicconformer_stt_ur_hybrid_ctc_rnnt_large) Urdu speech recognition by AI4Bharat (MIT). [Piper](https://github.com/OHF-Voice/piper1-gpl) voices *northern_english_male* (OpenSLR 83, CC BY-SA 4.0), *jenny_dioco* (Jenny by Dioco), *fasih* and *aegis_female* (MIT), run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0) with eSpeak NG pronunciation (GPL-3.0).
+
+## You stay in control
+
+- Move the mouse while JARVIS is using it and it lets go at once. Press **Esc twice** or **STOP** to end the task.
+- Clicks that send, post or delete wait 3 seconds so you can cancel. Payments always need your approval.
+- Cursor speed and the pause are in Settings.
+
+`npm run offlinetest` checks all of this on your PC (it moves the mouse for about two minutes).
