@@ -29,7 +29,7 @@ const unquote = (s: string) => s.replace(/^["'“”]|["'“”]$/g, '').trim();
 
 interface Before { verb: '' | 'open' | 'close'; site: string; browser: boolean; opened: boolean }
 
-async function part(raw: string, before: Before, whole: boolean): Promise<{ call: Call; say?: Quick['say']; instead?: boolean } | null> {
+async function part(raw: string, before: Before, whole: boolean): Promise<{ call: Call; then?: Call; say?: Quick['say']; instead?: boolean } | null> {
   const s = raw.replace(/^(?:please|kindly|now|also|jarvis|friday)\s+/i, '').replace(/\s+(?:please|for me|now)$/i, '').trim();
   let m = s.match(/^in (?:the )?(.+?) (?:box|field|bar) (?:type|write|enter|put) (.+)$/i);
   if (m) return { call: { name: 'type_into', args: { field: m[1], text: unquote(m[2]) } }, say: `Typed it into ${m[1]}.` };
@@ -48,6 +48,10 @@ async function part(raw: string, before: Before, whole: boolean): Promise<{ call
     // The results page replaces the site's front page, so don't open both.
     return { call: { name: 'open_url', args: { url: siteUrl(site, unquote(words)) } }, say: `Here are the results for ${words}.`, instead: site.toLowerCase() === before.site };
   }
+
+  // "find price on this page": the browser's own find box.
+  m = s.match(/^(?:find|search for|look for|dhoondo) (.+?) (?:on|in) (?:this|the) (?:page|website|site|document)$|^(.+?) (?:page|is page) (?:par|pe|mein) (?:dhoondo|talash karo)$/i);
+  if (m) return { call: { name: 'press_keys', args: { keys: 'ctrl+f' } }, then: { name: 'type_text', args: { text: unquote(m[1] ?? m[2]) } }, say: `Looking for ${m[1] ?? m[2]}.` };
 
   m = s.match(/^(?:press|hit) (?:the )?((?:(?:ctrl|control|alt|shift|win|windows)[ +]+)*(?:[a-z0-9]|f\d{1,2}|enter|escape|esc|tab|delete|backspace|space|home|end))(?: key)?$/i);
   if (m) return { call: { name: 'press_keys', args: { keys: m[1].toLowerCase().replace(/control/g, 'ctrl').replace(/windows/g, 'win').replace(/[ +]+/g, '+') } }, say: 'Done.' };
@@ -83,6 +87,7 @@ export async function planFor(text: string): Promise<Plan | null> {
     }
     if (r.instead) steps.pop();
     steps.push(r.call);
+    if (r.then) steps.push(r.then);
     say = r.say;
     const url = r.call.name === 'open_url' ? String(r.call.args.url) : '';
     before.verb = /^open_/.test(r.call.name) ? 'open' : r.call.name === 'window_control' ? 'close' : '';

@@ -87,6 +87,88 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
     return app.exit(failed ? 1 : 0);
   }
+  if (process.env.JARVIS_TEST_ONLY === 'new') {
+    // Search, notifications, a task in the background, the pointer and the personality.
+    const { execSync, spawn: run } = await import('node:child_process');
+    const ask = (t: string) => hudJs(`window.__ask(${JSON.stringify(t)})`);
+    const idle = async () => {
+      await sleep(800);
+      while (!(await hudJs('(()=>{const a=window.__assistant();return a.ready&&!a.speaking})()'))) await sleep(300);
+      await sleep(1200);
+    };
+    while (!(await hudJs('window.__assistant?.().ready'))) await sleep(500);
+    await sleep(6000);
+    // ---- instant commands for apps, browsers and windows ----
+    const want = (q: string, tool: string, args: string) => hudJs(`window.__quick(${JSON.stringify(q)})`).then((r) => ok(`"${q}"`, r?.call?.name === tool && JSON.stringify(r.call.args).includes(args), JSON.stringify(r)));
+    await want('next tab', 'press_keys', 'ctrl+tab');
+    await want('go to tab 3', 'press_keys', 'ctrl+3');
+    await want('reopen closed tab', 'press_keys', 'ctrl+shift+t');
+    await want('zoom in', 'press_keys', 'ctrl+=');
+    await want('scroll to the bottom', 'press_keys', 'ctrl+end');
+    await want('scroll down a lot', 'mouse_scroll', '15');
+    await want('scroll down 3 times', 'mouse_scroll', '9');
+    await want('snap the window to the left', 'press_keys', 'win+left');
+    await want('go forward', 'press_keys', 'alt+right');
+    await want('any notifications', 'read_notifications', '');
+    const pf = await hudJs(`window.__plan('find price on this page')`);
+    ok('find on a page', pf?.steps?.map((s: any) => s.name).join() === 'press_keys,type_text' && pf.steps[1].args.text === 'price', JSON.stringify(pf));
+    // Scrolling reaches the app in front even when the mouse is elsewhere.
+    const np = run('notepad.exe');
+    await sleep(2500);
+    await hudJs(`hud.execTool('type_text',{text:${JSON.stringify(Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join('\n'))}})`);
+    await hudJs(`hud.execTool('press_keys',{keys:'ctrl+home'})`);
+    const { setCursor } = await import('./native/win32');
+    setCursor(5, 5);
+    const sc = await hudJs(`hud.execTool('mouse_scroll',{amount:15})`);
+    const { cursorPos } = await import('./native/win32');
+    ok('scrolls the app in front', sc?.ok && cursorPos().x > 100, { result: sc, mouse: cursorPos() });
+    execSync(`taskkill /f /pid ${np.pid}`);
+    // ---- web search ----
+    const s = await hudJs(`hud.execTool('web_search',{query:'capital of Australia'})`);
+    ok('web search finds results', s?.ok && /canberra/i.test(JSON.stringify(s.result)), JSON.stringify(s).slice(0, 300));
+    const n = await ask("What is today's weather in Lahore?");
+    ok('asks the internet for fresh facts', n.tools.includes('web_search') && n.text.length > 10, { ms: n.ms, tools: n.tools, said: n.text });
+    await idle();
+    // ---- notifications ----
+    const ps = `[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom.XmlDocument,ContentType=WindowsRuntime]|Out-Null;$x=New-Object Windows.Data.Xml.Dom.XmlDocument;$x.LoadXml('<toast><visual><binding template="ToastGeneric"><text>Ali Khan</text><text>Urgent: are you coming to the meeting at 5?</text></binding></visual></toast>');[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show((New-Object Windows.UI.Notifications.ToastNotification $x))`;
+    run('powershell.exe', ['-NoProfile', '-Command', ps], { windowsHide: true });
+    let heard = false;
+    for (let i = 0; i < 30 && !heard; i++) {
+      await sleep(500);
+      heard = await hudJs(`[...document.querySelectorAll('#toasts *')].some(e=>/Ali Khan/.test(e.textContent))`);
+    }
+    ok('a new notification is shown', heard);
+    await sleep(1500);
+    ok('the important one is read aloud', await hudJs('window.__assistant().speaking') || (await hudJs('window.__assistant().voice')) !== undefined);
+    await idle();
+    const r = await ask('Do I have any notifications?');
+    ok('reads notifications when asked', r.tools.includes('read_notifications') && /ali|meeting/i.test(r.text), { ms: r.ms, tools: r.tools, said: r.text });
+    await idle();
+    // ---- a task carries on while a question is answered ----
+    const before = new Set((execSync('tasklist /fo csv /nh').toString().match(/"notepad\.exe","(\d+)/gi) ?? []).map((l) => l.match(/(\d+)$/)![1]));
+    const task = ask('Open Notepad and write a short poem about the sea, four lines.');
+    let started = false;
+    for (let i = 0; i < 120 && !started; i++) {
+      await sleep(500);
+      started = /notepad/i.test(execSync('tasklist /fo csv /nh').toString()) && (await hudJs(`window.__assistant().ready`));
+    }
+    await sleep(2500);
+    const q = await ask('What is two plus two?');
+    ok('answers while the task runs', /\b4\b|four|چار/i.test(q.text), { ms: q.ms, said: q.text, background: await hudJs('window.__bg()') });
+    await task.catch(() => null);
+    for (let i = 0; i < 240 && (await hudJs('window.__bg()')); i++) await sleep(500);
+    ok('the task finished in the background', !(await hudJs('window.__bg()')));
+    ok('the pointer showed what it did', await hudJs(`!!document.querySelector('.fx-pointer')`));
+    await idle();
+    for (const pid of (execSync('tasklist /fo csv /nh').toString().match(/"notepad\.exe","(\d+)/gi) ?? []).map((l) => l.match(/(\d+)$/)![1])) if (!before.has(pid)) execSync(`taskkill /f /pid ${pid}`);
+    // ---- personality ----
+    const p = await ask('Be more funny from now on.');
+    const cfgNow = await hudJs('window.__cfg()');
+    ok('personality changes by voice', cfgNow.humor === 'witty', { said: p.text, humor: cfgNow.humor });
+    await idle();
+    say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
+    return app.exit(failed ? 1 : 0);
+  }
   if (process.env.JARVIS_TEST_ONLY === 'voice') {
     // Only how fast spoken sentences are understood and answered, counted from the last word.
     while (!(await hudJs('window.__assistant?.().ready'))) await sleep(500);

@@ -81,6 +81,19 @@ const SETTINGS: Record<string, (v: string, c: AppConfig) => Change | Promise<Cha
     const gender = named ? (FEMALE.includes(named) ? 'female' : 'male') : pick(v, { 'female|woman|girl|lady|aurat|larki': 'female', 'male|man|boy|mard|larka': 'male' });
     return { patch: { persona: 'custom', assistantName: c.assistantName, personality: c.personality || CALM, gender, voice: named ?? (gender === 'female' ? 'Kore' : 'Charon') }, say: 'How is this voice?' };
   },
+  tone(v) {
+    const t = pick(v, { 'formal|polite|respect|izzat': 'formal', 'casual|relax|dost|yaar|close friend': 'casual', 'friend|warm|normal|default': 'friendly' });
+    return { patch: { tone: t }, say: { formal: 'Certainly. I will be more formal.', friendly: 'Sure, friendly it is.', casual: 'Cool, I will keep it relaxed.' }[t] };
+  },
+  humor(v) {
+    const t = pick(v, { 'none|no|serious|stop|band': 'none', 'witty|funny|more|zyada|mazah|jokes': 'witty', 'light|little|thora|some|less|kam|normal': 'light' });
+    return { patch: { humor: t }, say: { none: 'Understood. No jokes.', light: 'A little humour, then.', witty: 'Oh, this will be fun.' }[t] };
+  },
+  energy(v) {
+    const t = pick(v, { 'lively|energ|excit|josh|active': 'lively', 'calm|quiet|slow|normal|sukoon': 'calm' });
+    return { patch: { energy: t }, say: t === 'lively' ? 'Let us go!' : 'Calm and steady.' };
+  },
+  backstory: (v) => ({ patch: { backstory: v.slice(0, 400) }, say: 'Got it. That is who I am now.' }),
   call_me(v) {
     const t = v.replace(/[<>"\n]/g, '').trim().slice(0, 30);
     return { patch: { userTitle: t || 'sir' }, say: `Of course, ${t || 'sir'}.` };
@@ -121,6 +134,10 @@ function current() {
     name: c.assistantName,
     persona: c.persona,
     personality: c.personality || undefined,
+    tone: c.tone,
+    humor: c.humor,
+    energy: c.energy,
+    backstory: c.backstory || undefined,
     voice: c.gender,
     call_me: c.userTitle,
     speaking_speed: c.speechRate,

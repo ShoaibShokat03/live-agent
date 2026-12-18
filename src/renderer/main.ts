@@ -5,7 +5,7 @@ import { initHitTest } from './hud/hit';
 import { hydrateIcons } from './hud/icons';
 import { openSettings, type SettingsPage } from './hud/settings';
 import { Orb, type OrbState } from './hud/orb';
-import { clearDrawings, confirmAction, denyOpenConfirm, draw, logEnd, logStart, markRegion, review, rippleAt, scanFx, subtitle, subtitleNewUserTurn, subtitleTurnEnd, toast, typingFx } from './hud/overlays';
+import { clearDrawings, confirmAction, denyOpenConfirm, draw, logEnd, logStart, agentPointer, markRegion, review, rippleAt, scanFx, subtitle, subtitleNewUserTurn, subtitleTurnEnd, toast, typingFx } from './hud/overlays';
 import { closeAllPanels, initPanels } from './hud/panels';
 import { accentColor } from './hud/theme';
 import { bufToB64, Mic, Player } from './live/audio';
@@ -45,9 +45,11 @@ const perception = new Perception({
   sendFrame: (b64) => client?.sendImage(b64),
   onRecognized: (name) => {
     toast('Identity confirmed', name, 'success', 4);
+    if (local) return local.announce(`Hello ${name}.`);
     client?.sendText(`[SYSTEM EVENT] The camera just recognized ${name}. Greet them briefly by name if it fits the moment; otherwise stay silent.`);
   },
   onSpeaker: (m) => {
+    learnVoiceFromFace(m);
     $('#speaker').textContent = m.name ? m.name : m.sex ? `${m.sex} voice` : 'unknown';
     $('#speaker').title = m.candidates.map((c) => `${c.name} ${c.score}`).join(', ');
   },
@@ -411,10 +413,50 @@ let pendingReconnect = false;
 let voicePct = 0;
 
 /** "(Sara is speaking.)" for the model, waiting briefly for the check that is still running. */
+/** A notification arrived: show it, and say the important ones without disturbing an answer. */
+function notified(n: { app: string; title: string; body: string; important: boolean; speak: boolean }) {
+  const body = n.body.length > 140 ? n.body.slice(0, 140) + '…' : n.body;
+  toast(n.app, body ? `${n.title}: ${body}` : n.title, n.important ? 'warning' : 'info', n.important ? 10 : 5);
+  if (!n.speak) return;
+  const chat = /whatsapp|telegram|messenger|teams|slack|skype|signal|discord|viber|imo/i.test(n.app);
+  const line = /call/i.test(`${n.title} ${n.body}`) && chat ? `${n.title} is calling you on ${n.app}.` : chat ? `${n.app} message from ${n.title}. ${body}` : `${n.app}: ${n.title}. ${body}`;
+  if (local) return local.announce(line);
+  client?.sendText(`[SYSTEM EVENT] New notification. ${line} Tell the user in one short sentence, in the language you are speaking with them.`);
+}
+
+/** Who is speaking, who is in view, and what is already known about them: nobody has to be introduced twice. */
 async function speakerNote() {
   await Promise.race([perception.checking, new Promise((r) => setTimeout(r, 500))]);
   const s = perception.speaker;
-  return s?.name && Date.now() - s.at < 8000 ? `\n(${s.name} is speaking.)` : '';
+  const speaking = s?.name && Date.now() - s.at < 8000 ? s.name : '';
+  const seen = perception.faces.map((f) => f.name).filter((n): n is string => !!n && n !== speaking);
+  if (!speaking && !seen.length) return '';
+  const facts = await aboutPeople([speaking, ...seen].filter(Boolean).slice(0, 3));
+  return `\n(${speaking ? `${speaking} is speaking.` : ''}${seen.length ? ` In view: ${seen.join(', ')}.` : ''}${facts ? ` You already know: ${facts}` : ''})`;
+}
+
+/** Memory facts that name these people, so they are not asked again. */
+async function aboutPeople(names: string[]) {
+  const out: string[] = [];
+  for (const n of names) {
+    const hits = await hud.memory.relevant(n).catch(() => []);
+    out.push(...hits.filter((h) => h.from !== 'conversation' && new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '')}\\b`, 'i').test(h.text)).slice(0, 2).map((h) => h.text.slice(0, 160)));
+  }
+  return out.join(' ');
+}
+
+/** A known face is the only one in view and its voice is not known yet: learn the voice quietly. */
+const voiceLearnt = new Map<string, number>();
+function learnVoiceFromFace(m: { name?: string | null }) {
+  if (m.name) return;
+  const faces = perception.faces;
+  const who = faces.length === 1 ? faces[0].name : null;
+  if (!who || Date.now() - (voiceLearnt.get(who) ?? 0) < 120_000) return;
+  voiceLearnt.set(who, Date.now());
+  perception
+    .enrollVoice(who)
+    .then(() => hud.log('info', 'people', `Learnt more of ${who}'s voice from the camera`))
+    .catch(() => {});
 }
 
 async function learnVoice(name?: string) {
@@ -511,9 +553,18 @@ function wireUi() {
       if (working) toast(e.kind === 'stop' ? 'Stopped' : 'You have control', e.kind === 'stop' ? 'Tell me what to do next.' : 'I let go of the mouse. Tell me when to continue.', 'warning', 4);
     }
     if (e.type === 'click' || e.type === 'move') rippleAt(e.x, e.y, e.type);
+    if (e.type === 'aim') agentPointer(e.x, e.y, e.label ? `Clicking ${e.label}` : '', 'aim');
+    if (e.type === 'click') agentPointer(e.x, e.y, e.label ? `Clicked ${e.label}` : 'Click', 'click');
+    if (e.type === 'move') agentPointer(e.x, e.y);
     if (e.type === 'scan') scanFx(e.boxes);
-    if (e.type === 'target') markRegion(e.box, e.label, 3);
-    if (e.type === 'type') typingFx(e.text);
+    if (e.type === 'target') {
+      markRegion(e.box, e.label, 3);
+      agentPointer(e.box.x + e.box.width / 2, e.box.y + e.box.height / 2, e.label, 'aim');
+    }
+    if (e.type === 'type') {
+      typingFx(e.text);
+      agentPointer(null, null, 'Typing', 'type');
+    }
   });
   hud.onEvent((e) => {
     if (e.type === 'settings') return void settingsChanged(e.keys);
@@ -528,6 +579,7 @@ function wireUi() {
       toast(e.title, e.text, 'warning', 20);
       return;
     }
+    if (e.type === 'notification') return void notified(e);
     if (e.type === 'device') {
       toast('Hardware', e.text, 'info', 6);
       client?.sendText(`[SYSTEM EVENT] ${e.text}. Mention it in one short sentence only if useful to the user.`);
@@ -639,6 +691,7 @@ const testTurn = (start: () => void) =>
     await new Promise((r) => setTimeout(r, 20));
   }
 };
+(window as any).__bg = () => !!(local as any)?.bgRun;
 (window as any).__quick = (text: string) => quickCommand(text).then((q) => q && { call: q.call, control: q.control });
 (window as any).__plan = (text: string) => planFor(text);
 (window as any).__routines = routines;

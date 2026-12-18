@@ -1,6 +1,6 @@
 import { paste } from '../native/paste';
 import { toPhysical } from '../coords';
-import { chord, click, glide, keyDown, keyUp, mouseDown, mouseUp, rawChord, sleep, vk, wheel, type Button } from '../native/win32';
+import { chord, click, cursorPos, glide, isWindows, keyDown, keyUp, listWindows, mouseDown, mouseUp, rawChord, setCursor, sleep, vk, wheel, type Button } from '../native/win32';
 import { isMac, osa } from '../native/mac';
 import { obj, type ToolContext, type ToolDef } from './registry';
 import { ensureAppForeground } from './windows';
@@ -82,6 +82,12 @@ export const inputTools: ToolDef[] = [
     async run({ amount, direction, x, y }, ctx) {
       await agentMouse(ctx, async () => {
         if (x !== undefined && y !== undefined) await moveTo(x, y);
+        else if (isWindows) {
+          // The wheel scrolls whatever is under the mouse: make that the app in front.
+          const w = listWindows().find((v) => v.focused && !v.minimized);
+          const p = cursorPos();
+          if (w && !(p.x > w.rect.x && p.x < w.rect.x + w.rect.w && p.y > w.rect.y + 40 && p.y < w.rect.y + w.rect.h)) setCursor(Math.round(w.rect.x + w.rect.w / 2), Math.round(w.rect.y + w.rect.h * 0.55));
+        }
         // Windows wheel: positive = up; we expose positive = down for natural language.
         wheel(direction === 'horizontal' ? amount : -amount, direction === 'horizontal');
       });

@@ -160,10 +160,11 @@ const gridBox = (f: { x: number; y: number; w: number; h: number }) => {
 async function clickFound(ctx: ToolContext, f: Found, button: 'left' | 'right', clicks: number) {
   const at = f.el ? await liveRect(f.el) : f;
   const px = at.x + at.w / 2, py = at.y + at.h / 2;
+  ctx.emit('fx', { type: 'aim', ...toNormalized(px, py), label: f.label });
   await ctx.passthrough(async () => {
     await glide(px, py);
     await beforeClick(ctx, f.label);
-    ctx.emit('fx', { type: 'click', ...toNormalized(px, py), button });
+    ctx.emit('fx', { type: 'click', ...toNormalized(px, py), button, label: f.label });
     await click(button, clicks);
   });
 }

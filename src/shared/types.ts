@@ -84,6 +84,16 @@ export interface AppConfig {
   reviewPause: boolean;
   /** Launch automatically when Windows starts (into the tray, asleep, listening for its name). */
   startWithWindows: boolean;
+  /** Start again by itself if it closes without the user choosing Quit. */
+  keepRunning: boolean;
+  /** important = speak messages, calls and urgent ones; all = speak every one; off = never. */
+  notifications: 'important' | 'all' | 'off';
+  /** Personality builder. */
+  tone: 'formal' | 'friendly' | 'casual';
+  humor: 'none' | 'light' | 'witty';
+  energy: 'calm' | 'lively';
+  /** Its own character: background, likes, opinions. */
+  backstory: string;
   /** Why a saved key couldn't be used (shown in Settings). */
   keyIssue?: string;
 }
@@ -115,7 +125,8 @@ export type FxEvent =
   | { type: 'control'; kind: 'takeover' | 'stop' }
   | { type: 'local-text'; id: string; text: string }
   | { type: 'local-call'; id: string; call: { name: string; args: Record<string, unknown> } }
-  | { type: 'click'; x: number; y: number; button: string }
+  | { type: 'click'; x: number; y: number; button: string; label?: string }
+  | { type: 'aim'; x: number; y: number; label?: string }
   | { type: 'move'; x: number; y: number }
   | { type: 'type'; text: string }
   | { type: 'scan'; boxes: { x: number; y: number; width: number; height: number }[] }
@@ -126,7 +137,8 @@ export type AppEvent =
   | { type: 'memory' }
   | { type: 'voice-download'; pct: number }
   | { type: 'model-download'; name: string; pct: number; done?: boolean; error?: string }
-  | { type: 'timer'; id: string; label: string } | { type: 'voice-model'; pct: number } | { type: 'device'; text: string } | { type: 'wake-model'; pct: number } | { type: 'notice'; title: string; text: string };
+  | { type: 'timer'; id: string; label: string } | { type: 'voice-model'; pct: number } | { type: 'device'; text: string } | { type: 'wake-model'; pct: number } | { type: 'notice'; title: string; text: string }
+  | { type: 'notification'; id: number; at: number; app: string; title: string; body: string; important: boolean; speak: boolean };
 
 export interface Turn { at: number; user: string; ai: string; tools: string[] }
 /** Live context injected into the system prompt at every (re)connect. */

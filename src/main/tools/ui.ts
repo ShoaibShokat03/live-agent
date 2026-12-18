@@ -48,10 +48,11 @@ const center = (e: Element) => ({ x: e.x + e.w / 2, y: e.y + e.h / 2 });
 /** Glide + click at a physical point with the HUD click-through, plus a visual ripple. */
 async function clickPhysical(ctx: ToolContext, px: number, py: number, button: Button, clicks: number, label = '') {
   const n = toNormalized(px, py);
+  ctx.emit('fx', { type: 'aim', x: n.x, y: n.y, label });
   await ctx.passthrough(async () => {
     await glide(px, py);
     await beforeClick(ctx, label);
-    ctx.emit('fx', { type: 'click', x: n.x, y: n.y, button });
+    ctx.emit('fx', { type: 'click', x: n.x, y: n.y, button, label });
     await click(button, clicks);
   });
   return n;

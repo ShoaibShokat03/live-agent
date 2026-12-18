@@ -30,13 +30,13 @@ export function localPrompt(cfg: AppConfig, rules: string[] = []): string {
   const p = persona(cfg);
   const length = { short: 'in one or two short sentences', normal: 'in two to four sentences', detailed: 'fully, with the useful details' }[cfg.replyLength];
   return (
-    `You are ${p.name}, a voice assistant that controls this Windows PC with tools. ${cfg.persona === 'custom' ? `${p.style} ` : ''}Call the user "${cfg.userTitle}" now and then.\n` +
+    `You are ${p.name}, a voice assistant that controls this Windows PC with tools. ${p.style} Call the user "${cfg.userTitle}" now and then.\n` +
     'First decide what the user wants:\n' +
     `- A question, a joke or small talk: just answer from your own knowledge ${length}. Do not call any tool.\n` +
     '- Something about the user, their people or their documents: use the memory notes in the message, else call recall. Never invent it.\n' +
     '- A change to yourself (voice, speed, model, name): my_settings.\n' +
     '- Something done on this PC: call a tool. Never say something is done unless a tool did it.\n' +
-    '- Live facts you cannot know (weather, news, prices): open_website with site google and the search words.\n' +
+    '- Live facts you cannot know (weather, news, prices, scores): search_web, then answer from the results.\n' +
     'Rules:\n' +
     '- Do every part of the request in order. If it has several steps, call all the tools you are sure of together, in order, in one go. Look at the screen only when the next step depends on it. When all parts are done, finish with one short sentence.\n' +
     '- If a click or text box is not found, call read_screen, then try the exact name you see.\n' +
@@ -187,6 +187,8 @@ export function finishedBy(text: string, name: string, args: Record<string, any>
 
 /** General knowledge, not about this PC or today's facts. */
 const KNOWLEDGE = /^(who|what|why|when|how|which|explain|define|translate|tell me (a|about)|kaun|kya|kyun|kab)\b/i;
+/** Needs today's information: the model's own knowledge is out of date. */
+const FRESH = /\b(news|latest|today'?s|current|price|rate|weather|score|match|result|who won|this week|abhi|aaj|khabar|mausam|qeemat)\b|خبر|موسم|قیمت|ریٹ|آج کل|اسکور/i;
 const ABOUT_PC = /\b(screen|window|file|folder|this|here|my|pc|computer|laptop|battery|wifi|app|tab|page|button|weather|news|price|today|now|latest|score|open|click|show)\b/i;
 
 /** About the user's own life, so a blank memory must be admitted rather than filled with a guess. */
@@ -209,11 +211,26 @@ const REFUSAL = /(can(no|')t|unable to|don't have|do not have).{0,40}(audio|list
 
 /** Asks for something to be done, and an answer that says it was. Together, without a tool, the answer is untrue. */
 const WANTS_ACTION = /\b(turn|switch|open|close|start|stop|play|click|type|press|send|delete|move|copy|create|make|set|lock|mute|enable|disable|connect|search|fill|save|on|off)\b|\b(karo|kar do|kholo|khol do|chalao|lagao|likho|bhejo|hatao|dhoondo)\b|(کرو|کر ?دو|کریں|کھولو|کھول ?دو|چلاؤ|چلا ?دو|لگاؤ|لگا ?دو|لکھو|بھیجو|ہٹاؤ|ڈھونڈو)/i;
-export const CLAIMS = /\b(i|i've|i'm)\b[^.?!]{0,20}\b(turn(ed|ing)|switch(ed|ing)|open(ed|ing)|clos(ed|ing)|start(ed|ing)|stopp(ed|ing)|play(ed|ing)|click(ed|ing)|typed|typing|press(ed|ing)|sen[dt](ing)?|delet(ed|ing)|mov(ed|ing)|copied|copying|creat(ed|ing)|set(ting)?|lock(ed|ing)|muted|enabled|disabled|connected|looking at)\b|\bi('ll| will)( now)? (turn|switch|open|close|start|stop|play|click|type|press|send|delete|move|copy|create|set|lock|mute)\b|(کر|کھول|چلا|لگا|لکھ|بھیج|ہٹا) ?(دیا|دی|دیے|دیتا|دیتی|دوں|رہا|رہی|چکا|چکی|لیا)/i;
+export const CLAIMS = /^\s*(typed|opened|clicked|closed|turned|switched|sent|saved|deleted|moved|copied|created|started|played|pressed|written|wrote)\b|\b(i|i've|i'm)\b[^.?!]{0,20}\b(turn(ed|ing)|switch(ed|ing)|open(ed|ing)|clos(ed|ing)|start(ed|ing)|stopp(ed|ing)|play(ed|ing)|click(ed|ing)|typed|typing|press(ed|ing)|sen[dt](ing)?|delet(ed|ing)|mov(ed|ing)|copied|copying|creat(ed|ing)|set(ting)?|lock(ed|ing)|muted|enabled|disabled|connected|looking at)\b|\bi('ll| will)( now)? (turn|switch|open|close|start|stop|play|click|type|press|send|delete|move|copy|create|set|lock|mute)\b|(کر|کھول|چلا|لگا|لکھ|بھیج|ہٹا) ?(دیا|دی|دیے|دیتا|دیتی|دوں|رہا|رہی|چکا|چکی|لیا)/i;
 
+const WRITE = /\b(write|type|likh(o|na|do|kar)?)\b|لکھ/i;
+/** Stop and cancel words: they end the background task too. */
+const STOP_WORDS = /\b(stop|cancel|enough|bas|ruko|rook|band karo)\b|(رکو|بس|بند کرو|روکو)/i;
 const URDU_QUESTION = /کیا|کون|کیوں|کب|کہاں|کیس|کتن|؟|سلام|شکریہ/;
 
 export interface LocalOptions { info: LocalInfo; config: () => AppConfig; wake: WakeWord; onThinking: (on: boolean) => void; onSleep: () => void; onControl: (c: 'settings' | 'memory' | 'learn' | 'voice', name?: string) => void; speakerNote: () => Promise<string>; deaf: () => boolean }
+
+/** One request being worked on. In front it speaks; in the background it works quietly and reports at the end. */
+interface Run {
+  id: number;
+  text: string;
+  hist: LocalMessage[];
+  chat: string;
+  batch: Promise<any>[];
+  lastCall: string;
+  bg: boolean;
+  acted: boolean;
+}
 
 export class LocalClient implements AssistantClient {
   readonly speaker = new Speaker();
@@ -223,7 +240,6 @@ export class LocalClient implements AssistantClient {
   private job = 0; // increases with every new instruction; older work sees it and stops
   private chatId = '';
   private pendingImage = '';
-  private answerTools?: (r: FunctionResponse[]) => void;
   private ear: Endpointer;
 
   constructor(private opts: LocalOptions, private cb: LiveCallbacks) {
@@ -261,8 +277,11 @@ export class LocalClient implements AssistantClient {
       this.startEarly(t, false);
     };
     hud.onFx((e) => {
-      if (!this.closed && e.type === 'local-text' && e.id === this.chatId && e.id.startsWith('turn-')) this.onText(e.text);
-      if (!this.closed && e.type === 'local-call' && e.id === this.chatId && e.id.startsWith('turn-')) this.onCall(e.call);
+      if (this.closed || (e.type !== 'local-text' && e.type !== 'local-call')) return;
+      const run = [this.fg, this.bgRun].find((r) => r?.chat === e.id);
+      if (!run) return;
+      if (e.type === 'local-text' && !run.bg) this.onText(e.text);
+      if (e.type === 'local-call') this.onCall(run, e.call);
     });
   }
 
@@ -304,7 +323,7 @@ export class LocalClient implements AssistantClient {
   private readAhead() {
     clearTimeout(this.idle);
     this.idle = setTimeout(() => {
-      if (this.working || this.closed || this.chatId || this.ear.active) return;
+      if (this.working || this.closed || this.chatId || this.ear.active || this.bgRun) return;
       const id = (this.chatId = `warm-idle-${Date.now()}`);
       hud.local.chat(id, { messages: [this.system(), ...this.history, { role: 'user', content: 'hi' }], tools: localSchemas, maxTokens: 1 }).catch(() => {}).finally(() => {
         if (this.chatId === id) this.chatId = '';
@@ -341,7 +360,13 @@ export class LocalClient implements AssistantClient {
     if (!this.ready || !pcm) return;
     // Echo cancellation can't remove the system voice, so don't listen to ourselves.
     if (this.speaker.speaking || performance.now() - this.speaker.endedAt < 350) return this.ear.reset();
+    this.heardAt = performance.now();
     this.ear.push(pcm, rms);
+  }
+  private heardAt = 0;
+  /** The user is speaking now. A microphone that went quiet mid-sentence does not count. */
+  private hearing() {
+    return this.ear.active && performance.now() - this.heardAt < 1500;
   }
 
   endAudio() {
@@ -378,13 +403,13 @@ export class LocalClient implements AssistantClient {
   }
 
   /** One action, unless it was already started while the user was speaking. */
-  private async doCall(call: Call): Promise<any> {
+  private async doCall(call: Call, run?: Run): Promise<any> {
     const e = this.early;
     if (e && e.key === JSON.stringify(call) && Date.now() - e.at < 15000) {
       this.early = null;
       return (await e.result).response;
     }
-    return (await this.act([call]))[0]?.response;
+    return (await this.act([call], run))[0]?.response;
   }
 
   lastRough = { text: '', conf: 0 };
@@ -420,7 +445,7 @@ export class LocalClient implements AssistantClient {
       text = h?.text ?? '';
     }
     if (!text && this.model.audio) {
-      const job = this.interrupt(); // the same model has to listen now
+      const job = this.quiet(); // the same model has to listen now
       this.opts.onThinking(true);
       try {
         const r = await hud.local.chat((this.chatId = `ear-${job}`), {
@@ -504,23 +529,89 @@ export class LocalClient implements AssistantClient {
     if (timer) announce();
   }
 
-  /** Stop talking, thinking and acting. Returns the number of the new job. */
+  /** Stop everything, the background task too. Returns the number of the new job. */
   interrupt(): number {
+    this.dropBackground();
+    return this.quiet();
+  }
+
+  /** Stop talking, thinking and acting in front. A task in the background carries on. */
+  private quiet(): number {
     this.job++;
     if (this.chatId) hud.local.abort(this.chatId);
+    if (this.fg && !this.fg.bg) hud.local.abort(this.fg.chat);
+    this.fg = null;
+    this.working = false; // whatever was being worked on in front has stopped
     this.sentence = '';
     this.urdu = new UrduStream();
     this.speaker.stop();
-    this.answerTools?.([]);
-    this.answerTools = undefined;
-    this.batch = [];
+    for (const [id, p] of this.calls) if (!p.run?.bg) (this.calls.delete(id), p.done(undefined));
     this.opts.onThinking(false);
     this.cb.onInterrupted();
     return this.job;
   }
 
+  // ---------- Tasks in the background ----------
+  private fg: Run | null = null;
+  private bgRun: Run | null = null;
+  private alive(run: Run) {
+    return !this.closed && (run.bg ? this.bgRun === run : run.id === this.job);
+  }
+  /** The user asked something else while a task runs: answer that, and let the task go on. */
+  private toBackground(run: Run) {
+    this.dropBackground();
+    run.bg = true;
+    this.bgRun = run;
+    this.history = [...run.hist]; // the conversation goes on; the task keeps its own steps
+    this.working = false;
+    // The model is free at once for the question, unless an action of this step has already begun.
+    if (!run.batch.length) hud.local.abort(run.chat);
+    hud.log('info', 'local', `Task goes on in the background: ${run.text.slice(0, 60)}`);
+  }
+  private dropBackground() {
+    const run = this.bgRun;
+    if (!run) return;
+    this.bgRun = null;
+    hud.local.abort(run.chat);
+    for (const [id, p] of this.calls) if (p.run === run) (this.calls.delete(id), p.done(undefined));
+  }
+  /** The model, the voice and the user come first; the background task waits for a quiet moment. */
+  private async waitTurn(run: Run) {
+    while (this.alive(run) && (this.working || this.speaker.speaking || this.hearing())) await new Promise((r) => setTimeout(r, 250));
+  }
+  /** Say it now, or after the current answer when it comes from the background. */
+  private say(run: Run, text: string) {
+    if (!run.bg) return this.tell(text);
+    this.announce(text);
+  }
+  /** Something to tell the user that no request asked for: a notification, a finished task, a greeting. Waits for a quiet moment. */
+  announce(text: string) {
+    const go = () => {
+      if (this.closed) return;
+      if (this.working || this.speaker.speaking || this.hearing()) return void setTimeout(go, 400);
+      this.tell(text);
+      this.cb.onTurnComplete();
+    };
+    go();
+  }
+  /** A request is finished. From the background, tell the user and let the conversation know. */
+  private finish(run: Run, said: string) {
+    if (!run.bg) return;
+    if (this.bgRun === run) this.bgRun = null;
+    this.history.push({ role: 'assistant', content: `(The task "${run.text.slice(0, 120)}" is finished: ${said.slice(0, 200)})` });
+    this.say(run, said);
+  }
+  private bgNote() {
+    const run = this.bgRun;
+    return run ? `\n(Still working in the background on: "${run.text.slice(0, 120)}". Do not start it again. If asked, say it is in progress.)` : '';
+  }
+
   private async instruct(text: string, spoken: boolean, known?: Awaited<ReturnType<typeof quickCommand>>, planned?: Plan | null) {
-    const job = this.interrupt();
+    const task = this.fg && this.working && this.fg.acted ? this.fg : null;
+    const action = WANTS_ACTION.test(text) || STOP_WORDS.test(text);
+    if (task && !action) this.toBackground(task);
+    else if (action) this.dropBackground(); // a new job for the mouse: the old one would fight it
+    const job = this.quiet();
     if (spoken) this.cb.onInputText(text);
     hud.beginTask();
     if (this.lastRoutine && Date.now() - this.lastRoutine.at < 90_000 && routines.saysNo(text)) routines.drop(this.lastRoutine.key); // it was not what the user meant
@@ -550,14 +641,16 @@ export class LocalClient implements AssistantClient {
     if (!this.ready && !plan?.complete) return;
     this.opts.onThinking(true);
     this.working = true;
+    const run: Run = (this.fg = { id: job, text, hist: this.history, chat: '', batch: [], lastCall: '', bg: false, acted: !!plan });
     try {
-      const sofar = plan ? await this.follow(text, job, plan) : '';
-      if (sofar === null || job !== this.job) return;
-      if (!this.ready) return this.tell("Sorry, that didn't work.");
-      await this.think(text, job, spoken ? await this.opts.speakerNote() : '', spoken, sofar);
+      const sofar = plan ? await this.follow(run, plan) : '';
+      if (sofar === null || !this.alive(run)) return;
+      if (!this.ready) return this.say(run, "Sorry, that didn't work.");
+      await this.think(run, spoken ? await this.opts.speakerNote() : '', spoken, sofar);
     } catch (e: any) {
       hud.log('error', 'local', String(e?.message ?? e));
-      if (job === this.job) this.tell('Sorry, my local model had a problem. Please try again.');
+      if (this.alive(run)) this.say(run, 'Sorry, my local model had a problem. Please try again.');
+      if (run.bg && this.bgRun === run) this.bgRun = null;
     } finally {
       if (job === this.job) {
         this.working = false;
@@ -570,14 +663,15 @@ export class LocalClient implements AssistantClient {
   private lastRoutine: { key: string; at: number } | null = null;
 
   /** Carry out steps that are already certain. null = finished; otherwise a note for the model about what is left. */
-  private async follow(text: string, job: number, plan: Plan): Promise<string | null> {
+  private async follow(run: Run, plan: Plan): Promise<string | null> {
+    const text = run.text;
     const did: string[] = [];
     this.opened.clear();
     let last: any;
     for (const step of plan.steps) {
       const what = `${step.name.replace(/_/g, ' ')} ${Object.values(step.args).join(' / ')}`;
-      last = await this.doCall(step);
-      if (job !== this.job) return null;
+      last = await this.doCall(step, run);
+      if (!this.alive(run)) return null;
       if (!last || last.error) {
         if (plan.routine) routines.drop(plan.routine);
         hud.log('info', 'local', `Plan stopped at ${step.name}`);
@@ -589,8 +683,9 @@ export class LocalClient implements AssistantClient {
     if (!plan.complete) return `\n(Already done: ${did.join('; ')}. Do only what is left.)`;
     const say = last?.output?.screen === 'no visible change' && /click/.test(plan.steps.at(-1)!.name) ? 'I clicked it, but nothing changed.' : typeof plan.say === 'function' ? plan.say(last?.output ?? {}) : plan.say || 'Done.';
     const said = this.inUrdu(text, say);
-    this.tell(said);
-    this.remember({ role: 'user', content: text }, { role: 'assistant', content: said });
+    if (run.bg) this.finish(run, said);
+    else this.tell(said);
+    run.hist.push({ role: 'user', content: text }, { role: 'assistant', content: said });
     if (plan.routine) {
       routines.used(plan.routine);
       this.lastRoutine = { key: plan.routine, at: Date.now() };
@@ -612,16 +707,18 @@ export class LocalClient implements AssistantClient {
     return isUrdu(text) ? `\n(سیدھا جواب صرف اردو میں دو۔${own})` : '\n(Reply in English.)';
   }
 
-  private async think(text: string, job: number, who: string, spoken: boolean, sofar = '') {
+  private async think(run: Run, who: string, spoken: boolean, sofar = '') {
+    const text = run.text;
+    const h = run.hist;
     this.hindiOk = wantsHindi(text);
     this.silent = true;
     // Only when the request points at the screen; otherwise it tempts a small model into using tools.
     const aboutScreen = /\b(this|here|it|page|window|screen|type|click|write|likho|yeh|ye|is ko|isko|yahan)\b/i.test(text);
     const front = !aboutScreen ? undefined : (await hud.bootContext().catch(() => null))?.desktop.match(/In front: (.+?)\.(?: Popups|$)/)?.[1];
-    for (const m of this.history) delete m.images; // old screenshots are only dead weight
+    for (const m of h) delete m.images; // old screenshots are only dead weight
     const known = await hud.memory.relevant(text).catch(() => [] as MemoryHit[]);
-    if (job !== this.job) return;
-    this.remember({ role: 'user', content: text + who + sofar + memoryNote(text, known) + (front ? `\n(Window in front: ${front})` : !known.length && KNOWLEDGE.test(text) && !ABOUT_PC.test(text) ? '\n(Answer from your own knowledge, no tools.)' : '') + this.todayNote(text) + (spoken && isUrdu(text) ? '\n(Heard by speech recognition: words may be misspelt.)' : '') + this.languageNote(text) });
+    if (!this.alive(run)) return;
+    h.push({ role: 'user', content: text + who + sofar + this.bgNote() + memoryNote(text, known) + (front ? `\n(Window in front: ${front})` : FRESH.test(text) && !/\b(my|screen|window|file|battery)\b/i.test(text) ? '\n(This needs fresh information: call search_web first, then answer from its results.)' : !known.length && KNOWLEDGE.test(text) && !ABOUT_PC.test(text) ? '\n(Answer from your own knowledge, no tools.)' : '') + this.todayNote(text) + (spoken && isUrdu(text) ? '\n(Heard by speech recognition: words may be misspelt.)' : '') + this.languageNote(text) });
     let lastCall = '';
     let repeats = 0;
     let acted = !!sofar;
@@ -635,52 +732,72 @@ export class LocalClient implements AssistantClient {
       if (key) this.lastRoutine = { key, at: Date.now() };
     };
     let warned = false;
+    let nudged = false;
     for (let step = 0; step < MAX_STEPS; step++) {
-      this.sentence = '';
-      this.raw = 0;
-      // Short Urdu requests too: a misheard verb must not turn into "I have opened it".
-      this.holding = !acted && (WANTS_ACTION.test(text) || (isUrdu(text) && text.split(' ').length <= 6 && !URDU_QUESTION.test(text)));
-      this.batch = [];
-      this.lastCall = lastCall;
-      this.batchJob = job;
-      const r = await hud.local.chat((this.chatId = `turn-${job}-${step}`), { messages: [this.system(), ...this.history], tools: localSchemas, think: true });
-      if (job !== this.job || r.aborted) return;
-      if (this.holding && !r.calls.length && CLAIMS.test(r.text)) {
+      if (run.bg) await this.waitTurn(run);
+      if (!this.alive(run)) return;
+      const front = !run.bg;
+      if (front) {
+        this.sentence = '';
+        this.raw = 0;
+        // Short Urdu requests too: a misheard verb must not turn into "I have opened it".
+        this.holding = !acted && (WANTS_ACTION.test(text) || (isUrdu(text) && text.split(' ').length <= 6 && !URDU_QUESTION.test(text)));
+      }
+      run.batch = [];
+      run.lastCall = lastCall;
+      run.acted = acted;
+      const r = await hud.local.chat((run.chat = `turn-${run.id}-${step}`), { messages: [this.system(), ...h], tools: localSchemas, think: true });
+      if (!this.alive(run)) return;
+      if (r.aborted) {
+        if (run.bg && !run.batch.length) step--; // it moved to the background: ask again when it is quiet
+        if (run.bg) continue;
+        return;
+      }
+      if (run.bg !== !front) this.speaker.stop(); // moved while this answer was being spoken
+      if (front && this.holding && !r.calls.length && CLAIMS.test(r.text)) {
         hud.log('info', 'local', 'Said it was done without doing anything');
         if (warned) {
-          this.chatId = '';
           const no = this.inUrdu(text, 'I did not do that. Could you say it another way?');
           this.tell(no);
-          return this.remember({ role: 'assistant', content: no });
+          return void h.push({ role: 'assistant', content: no });
         }
         warned = true;
-        this.remember({ role: 'user', content: '(Nothing happened: you called no tool. Call the right tool now. If no tool can do it, say honestly that you cannot.)' });
+        h.push({ role: 'user', content: '(Nothing happened: you called no tool. Call the right tool now. If no tool can do it, say honestly that you cannot.)' });
         continue;
       }
-      this.holding = false;
+      if (front) this.holding = false;
       acted ||= r.calls.length > 0;
-      const said = this.endText(r.text);
+      run.acted = acted;
+      const said = run.bg ? (this.hindiOk ? r.text : toUrduScript(r.text)).trim() : this.endText(r.text);
       if (!this.hindiOk) for (const c of r.calls) c.args = urduArgs(c.args);
-      const begun = this.batch.length;
+      const begun = run.batch.length;
+      // "Write a poem in Notepad": a small model sometimes writes the poem in its answer and never types it.
+      if (!r.calls.length && !nudged && WRITE.test(text) && acted && !all.some((c) => c.name === 'type_text') && said.length > 40) {
+        nudged = true;
+        h.push({ role: 'assistant', content: said }, { role: 'user', content: '(You have not typed it into the window yet. Call type_text with exactly that text now.)' });
+        continue;
+      }
       if (!r.calls.length) {
-        this.remember({ role: 'assistant', content: said || 'Done.' });
-        if (!r.text.trim()) this.tell('Done.');
-        this.trim(r.promptTokens);
+        h.push({ role: 'assistant', content: said || 'Done.' });
+        if (run.bg) this.finish(run, said || 'Done.');
+        else if (!r.text.trim()) this.tell('Done.');
+        this.trim(h, r.promptTokens);
         learn();
         return;
       }
-      this.remember({ role: 'assistant', content: said, tool_calls: r.calls.map((c) => ({ function: { name: c.name, arguments: c.args } })) });
+      h.push({ role: 'assistant', content: said, tool_calls: r.calls.map((c) => ({ function: { name: c.name, arguments: c.args } })) });
       const key = JSON.stringify(r.calls);
       repeats = key === lastCall ? repeats + 1 : 0;
       lastCall = key;
       if (repeats >= 2) {
-        this.history.pop();
-        this.remember({ role: 'assistant', content: 'I could not finish that.' });
-        return this.tell("I'm stuck on that step. Could you show me or say it another way?");
+        h.pop();
+        h.push({ role: 'assistant', content: 'I could not finish that.' });
+        const stuck = "I'm stuck on that step. Could you show me or say it another way?";
+        return run.bg ? this.finish(run, stuck) : this.tell(stuck);
       }
-      for (const c of r.calls.slice(begun)) this.begin(c, job);
-      const results = await Promise.all(this.batch);
-      if (job !== this.job) return;
+      for (const c of r.calls.slice(begun)) this.begin(run, c);
+      const results = await Promise.all(run.batch);
+      if (!this.alive(run)) return;
       r.calls.forEach((c, i) => {
         const res = results[i];
         const call = toRealCall(c.name, c.args);
@@ -689,58 +806,67 @@ export class LocalClient implements AssistantClient {
         all.push(c);
         if (call && res?.output !== 'It is already open. Go on with the next step.') steps.push(call);
         const body = JSON.stringify((res as any)?.output ?? res ?? 'done');
-        this.history.push({ role: 'tool', tool_name: c.name, content: (repeats ? 'You already did this; do the next step instead. ' : '') + body.slice(0, MAX_RESULT) + (i === r.calls.length - 1 ? this.languageNote(text) : '') });
+        h.push({ role: 'tool', tool_name: c.name, content: (repeats ? 'You already did this; do the next step instead. ' : '') + body.slice(0, MAX_RESULT) + (i === r.calls.length - 1 ? this.languageNote(text) : '') });
       });
       const only = step === 0 && r.calls.length === 1 ? finishedBy(text, r.calls[0].name, r.calls[0].args, results[0]) : clean && allDone(text, all) ? 'Done.' : null;
       if (only) {
-        if (!r.text.trim()) this.tell(this.inUrdu(text, only));
+        if (run.bg) this.finish(run, said || this.inUrdu(text, only));
+        else if (!r.text.trim()) this.tell(this.inUrdu(text, only));
         learn();
-        return this.remember({ role: 'assistant', content: only });
+        return void h.push({ role: 'assistant', content: only });
       }
-      if (this.pendingImage && this.model.vision) this.history.push({ role: 'user', content: 'This is the screenshot.', images: [this.pendingImage] });
+      if (this.pendingImage && this.model.vision) h.push({ role: 'user', content: 'This is the screenshot.', images: [this.pendingImage] });
       this.pendingImage = '';
-      this.trim(r.promptTokens);
+      this.trim(h, r.promptTokens);
     }
-    this.tell('That is taking too many steps, so I stopped here.');
+    const long = 'That is taking too many steps, so I stopped here.';
+    if (run.bg) this.finish(run, long);
+    else this.tell(long);
   }
 
   // The model's calls, started one after another as soon as each is written.
-  private batch: Promise<any>[] = [];
   private opened = new Set<string>(); // by the certain first steps of this request; the model tends to open them again
-  private batchJob = -1;
-  private lastCall = '';
-  private onCall(c: Call) {
-    if (this.batchJob !== this.job || this.lastCall.includes(JSON.stringify(c.args))) return; // a repeat is judged first
-    this.begin({ name: c.name, args: this.hindiOk ? c.args : urduArgs(c.args) }, this.job);
+  private onCall(run: Run, c: Call) {
+    if (!this.alive(run) || run.lastCall.includes(JSON.stringify(c.args))) return; // a repeat is judged first
+    this.begin(run, { name: c.name, args: this.hindiOk ? c.args : urduArgs(c.args) });
   }
-  private begin(c: Call, job: number) {
-    const before = this.batch.at(-1);
-    this.batch.push(
+  private begin(run: Run, c: Call) {
+    const before = run.batch.at(-1);
+    run.batch.push(
       (async () => {
         const earlier = await before;
-        if (job !== this.job) return { error: 'Stopped' };
+        if (!this.alive(run)) return { error: 'Stopped' };
         // Later steps were planned for a screen that never appeared, so don't act blindly.
         if (earlier?.error) return { error: 'Skipped, because the step before it failed. Read the screen and plan again.' };
         const real = toRealCall(c.name, c.args);
         if (real?.name === 'open_app' && [...this.opened].some((n) => n.includes(String(real.args.name).toLowerCase()))) return { output: 'It is already open. Go on with the next step.' };
-        return real ? this.doCall(real) : { error: `There is no tool called ${c.name}` };
+        return real ? this.doCall(real, run) : { error: `There is no tool called ${c.name}` };
       })(),
     );
   }
 
   private callNo = 0;
-  private act(calls: { name: string; args: Record<string, unknown> }[]): Promise<FunctionResponse[]> {
-    if (!calls.length) return Promise.resolve([]);
-    return new Promise((resolve) => {
-      this.answerTools = resolve;
-      this.cb.onToolCall(calls.map((c): FunctionCall => ({ id: `local-${++this.callNo}`, name: c.name, args: c.args })));
-    });
+  private calls = new Map<string, { run?: Run; done: (r: FunctionResponse | undefined) => void }>();
+  private act(calls: { name: string; args: Record<string, unknown> }[], run?: Run): Promise<(FunctionResponse | undefined)[]> {
+    return Promise.all(
+      calls.map(
+        (c) =>
+          new Promise<FunctionResponse | undefined>((done) => {
+            const id = `local-${++this.callNo}`;
+            this.calls.set(id, { run, done });
+            this.cb.onToolCall([{ id, name: c.name, args: c.args } as FunctionCall]);
+          }),
+      ),
+    );
   }
 
   sendToolResponses(r: FunctionResponse[]) {
-    const done = this.answerTools;
-    this.answerTools = undefined;
-    done?.(r);
+    for (const x of r) {
+      const p = this.calls.get(x.id ?? '');
+      if (!p) continue;
+      this.calls.delete(x.id ?? '');
+      p.done(x);
+    }
   }
 
   private remember(...m: LocalMessage[]) {
@@ -748,13 +874,13 @@ export class LocalClient implements AssistantClient {
   }
 
   /** Forget the oldest exchanges when the model's memory fills up, always cutting at a user turn. */
-  private trim(tokens: number) {
+  private trim(h: LocalMessage[], tokens: number) {
     if (tokens < this.opts.config().contextSize - ANSWER_ROOM) return;
-    const users = this.history.flatMap((m, i) => (m.role === 'user' && !m.images ? [i] : []));
-    const cut = users.find((i) => i >= this.history.length / 2) ?? users.at(-1) ?? 0;
-    this.history = this.history.slice(cut);
+    const users = h.flatMap((m, i) => (m.role === 'user' && !m.images ? [i] : []));
+    const cut = users.find((i) => i >= h.length / 2) ?? users.at(-1) ?? 0;
+    h.splice(0, cut); // in place: the conversation and its task share the list
     // One very long task: shorten its older results instead.
-    if (!cut) this.history.forEach((m, i) => i < this.history.length - 4 && m.role === 'tool' && (m.content = m.content.slice(0, 160)));
+    if (!cut) h.forEach((m, i) => i < h.length - 4 && m.role === 'tool' && (m.content = m.content.slice(0, 160)));
   }
 
   /** Screenshots are used only when a tool asked for one; a constant video would swamp a small model. */

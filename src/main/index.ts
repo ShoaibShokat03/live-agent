@@ -40,6 +40,8 @@ import { prepareVoice, speak } from './voice';
 import { embedVoice, loadVoiceModel, voiceSex } from './voiceprint';
 import { matchApp, warmAppIndex, windowTools } from './tools/windows';
 import { webTools } from './tools/web';
+import { notificationTools, startNotificationWatch } from './notifications';
+import { keepAlive, quitOnPurpose, startWithWindows } from './keepalive';
 
 // Sandboxed origin for AI-generated interactive visuals (HTML/JS panels). Isolated from the HUD.
 protocol.registerSchemesAsPrivileged([
@@ -68,7 +70,7 @@ register([
     parameters: obj({ level: { type: 'string', enum: ['error', 'warn', 'all'], default: 'error' }, limit: { type: 'integer', default: 30, maximum: 200 }, date: { type: 'string', description: 'YYYY-MM-DD (default: last 3 days)' } }),
     run: ({ level, limit, date }) => readLogs({ level, limit, date }),
   },
-  ...agentSettingsTools, ...smartTools, ...fileOpsTools, ...deviceTools, ...webAgentTools, ...contextTools, ...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...memoryTools]);
+  ...agentSettingsTools, ...smartTools, ...fileOpsTools, ...deviceTools, ...webAgentTools, ...contextTools, ...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...notificationTools, ...memoryTools]);
 
 let win: BrowserWindow | null = null;
 let mcpReady: Promise<unknown> = Promise.resolve();
@@ -337,7 +339,7 @@ function createTray() {
       { label: `Toggle microphone (${hotkeys.mic})`, click: () => hotkey('toggle-mic') },
       { label: `Toggle screen vision (${hotkeys.vision})`, click: () => hotkey('toggle-vision') },
       { type: 'separator' },
-      { label: 'Quit', click: () => app.quit() },
+      { label: 'Quit', click: () => (quitOnPurpose(), app.quit()) },
     ]),
   );
   tray.on('click', toggleHud);
@@ -362,7 +364,8 @@ function registerIpc() {
   ipcMain.handle('config:set', (_e, patch: Partial<AppConfig>) => {
     const cfg = setConfig(patch);
     setPace(cfg.cursorSpeed);
-    if ('startWithWindows' in patch && app.isPackaged) app.setLoginItemSettings({ openAtLogin: cfg.startWithWindows, args: ['--autostart'] });
+    if ('startWithWindows' in patch) startWithWindows(cfg.startWithWindows);
+    if ('keepRunning' in patch) keepAlive(cfg.keepRunning);
     return cfg;
   });
   ipcMain.handle('app:hotkeys', () => hotkeys);
@@ -455,7 +458,7 @@ ipcMain.handle('voice:prepare', async (_e, lang: string, gender: string) => void
   ipcMain.handle('logs:open', () => shell.openPath(logDir()));
   ipcMain.handle('models:list', (_e, apiKey?: string) => listModels(apiKey?.trim() || getConfig().apiKey));
   ipcMain.on('win:hide', () => win?.hide());
-  ipcMain.on('app:quit', () => app.quit());
+  ipcMain.on('app:quit', () => (quitOnPurpose(), app.quit()));
   ipcMain.on('app:restart', () => {
     app.relaunch();
     app.exit(0);
@@ -554,7 +557,15 @@ app.whenReady().then(() => {
   win?.webContents.once('did-finish-load', () => setTimeout(() => checkMacPermissions(), 2500));
   mcpReady = connectMcp();
   setTimeout(() => startDeviceWatch(ctx), 3000);
+  setTimeout(() => startNotificationWatch(ctx, () => getConfig().notifications), 4000);
   installCaptureGuard();
+  if (!process.env.JARVIS_OFFLINE_TEST && !process.env.JARVIS_SELFTEST) startWithWindows(getConfig().startWithWindows);
+  keepAlive(getConfig().keepRunning);
+  // A crashed page comes back by itself.
+  win?.webContents.on('render-process-gone', (_e, d) => {
+    log('error', 'app', `The window stopped (${d.reason}); loading it again`);
+    if (d.reason !== 'clean-exit') setTimeout(() => win?.reload(), 1000);
+  });
 
   if (process.env.JARVIS_OFFLINE_TEST && win) import('./offline-test').then((m) => m.offlineTest(win!, ctx));
   if (process.env.JARVIS_SELFTEST && win) import('./selftest').then((m) => m.selfTest(win!, ctx));

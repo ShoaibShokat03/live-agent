@@ -69,6 +69,28 @@ export function rippleAt(x: number, y: number, kind: 'click' | 'move' = 'click')
   setTimeout(() => el.remove(), 900);
 }
 
+// ---------------- JARVIS's own pointer ----------------
+let pointer: HTMLElement | null = null;
+let pointerTimer: ReturnType<typeof setTimeout> | undefined;
+let pointerAt = { x: 0.5, y: 0.5 };
+/** A small pointer of its own that shows where it is about to click and what it is doing. Fades when idle. */
+export function agentPointer(x: number | null, y: number | null, label = '', kind: 'aim' | 'click' | 'move' | 'type' = 'move') {
+  if (!pointer) {
+    pointer = h('div', { class: 'fx-pointer' });
+    pointer.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 2.5l15 8.6-6.6 1.6-3 6.3z" /></svg><span></span>';
+    $('#fx').append(pointer);
+  }
+  if (x !== null && y !== null) pointerAt = { x, y };
+  pointer.style.transform = `translate(${nx(pointerAt.x)}px, ${ny(pointerAt.y)}px)`;
+  const span = pointer.querySelector('span')!;
+  span.textContent = label.length > 40 ? label.slice(0, 40) + '…' : label;
+  pointer.classList.toggle('labelled', !!label);
+  pointer.classList.toggle('pressed', kind === 'click');
+  pointer.classList.add('show');
+  clearTimeout(pointerTimer);
+  pointerTimer = setTimeout(() => pointer?.classList.remove('show', 'pressed'), kind === 'aim' ? 6000 : 3500);
+}
+
 export function markRegion(box: { x: number; y: number; width: number; height: number }, label = '', seconds = 6, color?: string) {
   const el = h('div', { class: 'fx-mark' }, label ? h('span', {}, label) : null);
   Object.assign(el.style, {

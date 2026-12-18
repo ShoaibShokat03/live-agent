@@ -72,7 +72,13 @@ export function getConfig(): AppConfig {
     cursorSpeed: saved.cursorSpeed ?? 'normal',
     reviewPause: saved.reviewPause ?? true,
     wakeWord: saved.wakeWord ?? true,
-    startWithWindows: saved.startWithWindows ?? false,
+    startWithWindows: saved.startWithWindows ?? true,
+    keepRunning: saved.keepRunning ?? true,
+    notifications: saved.notifications ?? 'important',
+    tone: saved.tone ?? 'friendly',
+    humor: saved.humor ?? 'light',
+    energy: saved.energy ?? 'calm',
+    backstory: saved.backstory ?? '',
     keyIssue: keyIssue || undefined,
   };
   return cache;

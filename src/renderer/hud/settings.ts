@@ -125,6 +125,11 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
     const gender = choice([['male', 'Male'], ['female', 'Female']], cfg.gender);
     const personality = h('textarea', { class: 'set-area', rows: '3', spellcheck: 'false', placeholder: 'e.g. Cheerful, sarcastic, speaks like a ship\'s captain' });
     personality.value = cfg.personality;
+    const tone = choice([['formal', 'Formal'], ['friendly', 'Friendly'], ['casual', 'Casual']], cfg.tone);
+    const humor = choice([['none', 'None'], ['light', 'A little'], ['witty', 'Witty']], cfg.humor);
+    const energy = choice([['calm', 'Calm'], ['lively', 'Lively']], cfg.energy);
+    const backstory = h('textarea', { class: 'set-area', rows: '3', spellcheck: 'false', maxlength: '400', placeholder: 'e.g. You love cricket and old Urdu poetry, you grew up in Lahore, and you are honest even when it is not what I want to hear.' });
+    backstory.value = cfg.backstory ?? '';
     const title = h('input', { type: 'text', value: cfg.userTitle, spellcheck: 'false', maxlength: '30', placeholder: 'sir' });
     const length = choice([['short', 'Short'], ['normal', 'Normal'], ['detailed', 'Detailed']], cfg.replyLength);
 
@@ -268,6 +273,8 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
     const pause = toggle(cfg.reviewPause);
     const wakeBox = toggle(cfg.wakeWord !== false);
     const autoBox = toggle(!!cfg.startWithWindows);
+    const keepBox = toggle(cfg.keepRunning !== false);
+    const notif = choice([['important', 'Important'], ['all', 'All'], ['off', 'Off']], cfg.notifications ?? 'important');
     const approve = toggle(cfg.autoApprove);
 
     // ---------------- Connections ----------------
@@ -310,6 +317,11 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
       ]],
       ['Assistant', 'power', 'Who it is and how it talks to you.', [
         group('Identity', item('Assistant', 'JARVIS is calm and British. FRIDAY is warm and quick.', personaPick.el), ...customRows),
+        group('Personality',
+          item('Tone', 'How it talks to you.', tone.el),
+          item('Humour', 'How often it jokes.', humor.el),
+          item('Energy', 'Calm and steady, or lively.', energy.el),
+          wide('Its own character', 'Its story, likes and opinions. It stays this person in every conversation.', backstory)),
         group('Conversation',
           item('It calls you', 'For example sir, boss, or your name.', title),
           item('Answer length', 'Short is also the fastest.', length.el)),
@@ -333,7 +345,10 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
         group('Safety',
           item('Pause before risky clicks', 'Waits 3 seconds before a click that sends, posts or deletes.', pause),
           item('Run commands without asking', 'Not recommended. Commands and file changes would run with no question.', approve)),
-        group('Start', item('Start with Windows', 'Only for the installed version.', autoBox)),
+        group('Notifications', item('Read aloud', 'Important: messages, calls and urgent ones. The rest are shown quietly. Ask "any notifications?" any time.', notif.el)),
+        group('Start',
+          item('Start with Windows', 'Starts when you sign in to Windows.', autoBox),
+          item('Keep running', 'Starts again by itself if it closes by accident. Quit from the tray to close it.', keepBox)),
       ]],
       ['Connections', 'maximize', 'Other services it can use, and its logs.', [
         group('Connectors', wide('Services', 'Add tools such as GitHub, Gmail, Slack or your smart home.', connList, actions(editConns, reloadConns))),
@@ -423,6 +438,12 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
         cursorSpeed: speed.value as AppConfig['cursorSpeed'],
         reviewPause: pause.checked,
         startWithWindows: autoBox.checked,
+        keepRunning: keepBox.checked,
+        notifications: notif.value as AppConfig['notifications'],
+        tone: tone.value as AppConfig['tone'],
+        humor: humor.value as AppConfig['humor'],
+        energy: energy.value as AppConfig['energy'],
+        backstory: backstory.value.trim(),
         autoApprove: approve.checked,
       };
       return Object.fromEntries(Object.entries(form).filter(([k, v]) => v !== cfg[k as keyof AppConfig]));

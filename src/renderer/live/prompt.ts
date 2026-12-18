@@ -6,9 +6,18 @@ export const PERSONAS = {
   friday: { name: 'FRIDAY', gender: 'female', style: 'Warm, quick and upbeat with a light Irish turn of phrase — efficient, candid, a little playful.' },
 } as const;
 
+/** The personality builder in Settings, in a few words the model can follow. */
+export function character(cfg: AppConfig) {
+  const tone = { formal: 'Polite and formal.', friendly: 'Warm and friendly.', casual: 'Relaxed and casual, like a close friend.' }[cfg.tone] ?? '';
+  const humor = { none: 'No jokes.', light: 'A little humour now and then.', witty: 'Quick and witty, with jokes.' }[cfg.humor] ?? '';
+  const energy = cfg.energy === 'lively' ? 'Lively and enthusiastic.' : '';
+  const story = cfg.backstory?.trim() ? ` Your own character: ${cfg.backstory.trim().slice(0, 400)} Have your own opinions and likes, and share them when asked.` : '';
+  return `${tone} ${humor} ${energy}${story}`.replace(/\s+/g, ' ').trim();
+}
+
 export function persona(cfg: AppConfig) {
-  if (cfg.persona === 'custom') return { name: cfg.assistantName || 'Assistant', gender: cfg.gender, style: cfg.personality || 'Helpful, concise and friendly.' };
-  return PERSONAS[cfg.persona] ?? PERSONAS.jarvis;
+  const base = cfg.persona === 'custom' ? { name: cfg.assistantName || 'Assistant', gender: cfg.gender, style: cfg.personality || 'Helpful, concise and friendly.' } : PERSONAS[cfg.persona] ?? PERSONAS.jarvis;
+  return { ...base, style: `${base.style} ${character(cfg)}`.trim() };
 }
 
 const clock = (t: number) => new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });

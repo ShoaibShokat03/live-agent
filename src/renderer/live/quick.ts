@@ -19,6 +19,13 @@ const FILLER = /\b(please|plz|kindly|zara|jarvis|friday|hey|ok|okay|can you|coul
 const tidy = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}:%+ ]+/gu, ' ').replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
 
 const media = (action: string, steps?: number): Quick => ({ call: { name: 'media_control', args: { action, ...(steps ? { steps } : {}) } } });
+/** What the notifications say, in one breath. */
+const sayNotes = (r: any) => {
+  const list: any[] = r?.notifications ?? [];
+  if (!list.length) return r?.note && /cannot/.test(r.note) ? r.note : 'No new notifications.';
+  const top = list.slice(0, 3).map((n) => `${n.app}, ${n.from}${n.text ? `: ${String(n.text).slice(0, 80)}` : ''}`).join('. ');
+  return `${list.length === 1 ? 'One notification' : `${list.length} notifications`}. ${top}.`;
+};
 const keys = (k: string, say = ''): Quick => ({ call: { name: 'press_keys', args: { keys: k } }, say });
 
 const flip = (device: 'wifi' | 'bluetooth', on: boolean): Quick => ({ call: { name: 'switch_device', args: { device, value: on ? 'on' : 'off' } }, say: `${device === 'wifi' ? 'Wi-Fi' : 'Bluetooth'} is ${on ? 'on' : 'off'}.` });
@@ -44,8 +51,31 @@ const RULES: [RegExp, (m: RegExpMatchArray) => Quick][] = [
   [/^(increase|raise|turn up) (the )?(screen )?brightness$|^(screen )?brightness (up|barhao|barha do|zyada karo)$/, () => light('up')],
   [/^(decrease|lower|reduce|turn down) (the )?(screen )?brightness$|^(screen )?brightness (down|kam karo|kam kar do)$/, () => light('down')],
   [/^(?:set )?(?:the )?(?:screen )?brightness (?:to )?(\d+)(?: ?%| percent)?$/, (m) => light(m[1])],
+  [/^((do i have|are there|any|read|check|show|what are)( me)? )?((any|my|the|new|latest) )*(notifications?|alerts)( (please|for me))?$|^(koi |meri )?(notification|notifications|alerts?)( (hai|hain|aya|aaya|aayi|aai|parho|batao|sunao|check karo|dikhao))+$/, () => ({ call: { name: 'read_notifications', args: {} }, say: sayNotes })],
   [/^lock( the| my| this)?( pc| computer| screen| laptop)?$|^(pc|computer|screen|laptop) lock karo$/, () => ({ call: { name: 'system_power', args: { action: 'lock' } }, say: 'Locking the screen.' })],
   [/^(go )?back$|^wapas( jao)?$|^peeche( jao)?$/, () => keys('alt+left')],
+  [/^(go )?forward$|^aage( jao)?$/, () => keys('alt+right')],
+  [/^(next|agla|agli) tab$|^(go to |switch to )?(the )?next tab$/, () => keys('ctrl+tab')],
+  [/^(previous|pichla|pichli|last) tab$|^(go to |switch to )?(the )?previous tab$/, () => keys('ctrl+shift+tab')],
+  [/^(?:go to |switch to |open )?tab (?:number )?([1-8])$|^(?:go to |switch to )?(?:the )?(first|second|third|fourth|fifth) tab$/, (m) => keys(`ctrl+${m[1] ?? { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 }[m[2] as 'first']}`)],
+  [/^(reopen|restore|open)( the)? (closed|last closed) tab$/, () => keys('ctrl+shift+t')],
+  [/^zoom in$|^(make it|make the page) bigger$|^bara karo$/, () => keys('ctrl+=')],
+  [/^zoom out$|^(make it|make the page) smaller$|^chota karo$/, () => keys('ctrl+-')],
+  [/^(reset|normal) zoom$|^zoom (reset|normal|100%?)$/, () => keys('ctrl+0')],
+  [/^(go )?full ?screen$|^exit full ?screen$/, () => keys('f11')],
+  [/^(scroll|go) to (the )?top$|^(sab se )?upar (jao|le jao)$/, () => keys('ctrl+home')],
+  [/^(scroll|go) to (the )?bottom$|^(scroll|go) to (the )?end$|^(sab se )?neeche (jao|le jao)$/, () => keys('ctrl+end')],
+  [/^scroll down (a lot|more|fast)$|^(bohat|zyada) neeche( karo)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: 15 } } })],
+  [/^scroll up (a lot|more|fast)$|^(bohat|zyada) upar( karo)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: -15 } } })],
+  [/^scroll down (a (little|bit)|slowly)$|^thora neeche( karo)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: 2 } } })],
+  [/^scroll up (a (little|bit)|slowly)$|^thora upar( karo)?$/, () => ({ call: { name: 'mouse_scroll', args: { amount: -2 } } })],
+  [/^scroll (down|up) (\d{1,2})( times)?$/, (m) => ({ call: { name: 'mouse_scroll', args: { amount: (m[1] === 'up' ? -3 : 3) * Number(m[2]) } } })],
+  [/^scroll (right|left)$/, (m) => ({ call: { name: 'mouse_scroll', args: { amount: m[1] === 'left' ? -6 : 6, direction: 'horizontal' } } })],
+  [/^(snap|move|put)( the| this)?( window| app)? (to the )?left$/, () => keys('win+left')],
+  [/^(snap|move|put)( the| this)?( window| app)? (to the )?right$/, () => keys('win+right')],
+  [/^close (this|the) (window|app|program)$|^close it$|^(yeh|ye) band karo$/, () => keys('alt+f4')],
+  [/^redo( that| it)?$/, () => keys('ctrl+y')],
+  [/^cut( that| it| this)?$/, () => keys('ctrl+x')],
   [/^(new|open( a)? new) tab$|^(naya|nayi) tab( kholo)?$/, () => keys('ctrl+t')],
   [/^close (this |the )?tab$|^tab band karo$/, () => keys('ctrl+w')],
   [/^(refresh|reload)( the page| page)?$/, () => keys('f5')],

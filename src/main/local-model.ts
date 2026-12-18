@@ -96,6 +96,16 @@ export async function detectLocal(start = true): Promise<LocalInfo> {
 }
 
 const running = new Map<string, AbortController>();
+
+/** Ollama sometimes stops answering until it is restarted. Its tray app starts the server again at once. */
+const STALL_MS = 120_000;
+let restartedAt = 0;
+function restartServer() {
+  if (process.platform !== 'win32' || Date.now() - restartedAt < 180_000) return;
+  restartedAt = Date.now();
+  log('warn', 'local', 'The local model stopped answering; restarting Ollama');
+  spawn('taskkill', ['/f', '/im', 'ollama.exe'], { windowsHide: true, stdio: 'ignore' });
+}
 export const abortChat = (id: string) => running.get(id)?.abort();
 
 /** One streamed chat request. onText gets each piece of the answer as it is written. */
@@ -104,6 +114,17 @@ export async function localChat(id: string, req: LocalChatRequest, onText: (t: s
   if (!m) throw new Error(`No local model: ${last.reason}`);
   const ac = new AbortController();
   running.set(id, ac);
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const watch = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      ac.abort();
+      restartServer();
+    }, STALL_MS);
+  };
+  watch();
   try {
     const res = await fetch(`${baseUrl()}/api/chat`, {
       method: 'POST',
@@ -139,6 +160,7 @@ export async function localChat(id: string, req: LocalChatRequest, onText: (t: s
       if (j.done) out.promptTokens = (j.prompt_eval_count ?? 0) + (j.eval_count ?? 0);
     };
     for await (const chunk of res.body as any) {
+      watch(); // still writing
       buf += dec.decode(chunk, { stream: true });
       let nl: number;
       while ((nl = buf.indexOf('\n')) >= 0) {
@@ -149,9 +171,11 @@ export async function localChat(id: string, req: LocalChatRequest, onText: (t: s
     line(buf);
     return out;
   } catch (e: any) {
+    if (stalled) throw new Error('The local model got stuck, so I restarted it. Please ask again.');
     if (ac.signal.aborted) return { text: '', calls: [], promptTokens: 0, aborted: true };
     throw e;
   } finally {
+    clearTimeout(timer);
     running.delete(id);
   }
 }
