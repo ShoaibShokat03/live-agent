@@ -39,6 +39,55 @@ export function warmAppIndex() {
   }
 }
 
+/** "display settings" -> the Settings page itself. */
+const SETTINGS_PAGES: Record<string, string> = {
+  display: 'display', screen: 'display', brightness: 'display', resolution: 'display', sound: 'sound', audio: 'sound', volume: 'sound',
+  bluetooth: 'bluetooth', wifi: 'network-wifi', 'wi fi': 'network-wifi', network: 'network', internet: 'network', vpn: 'network-vpn',
+  hotspot: 'network-mobilehotspot', 'airplane mode': 'network-airplanemode', battery: 'batterysaver', power: 'powersleep', sleep: 'powersleep',
+  notifications: 'notifications', apps: 'appsfeatures', 'default apps': 'defaultapps', privacy: 'privacy', camera: 'privacy-webcam',
+  microphone: 'privacy-microphone', update: 'windowsupdate', 'windows update': 'windowsupdate', mouse: 'mousetouchpad', touchpad: 'devices-touchpad',
+  keyboard: 'typing', typing: 'typing', 'date and time': 'dateandtime', time: 'dateandtime', date: 'dateandtime', language: 'regionlanguage',
+  region: 'regionlanguage', background: 'personalization-background', wallpaper: 'personalization-background', personalization: 'personalization',
+  themes: 'themes', colors: 'colors', 'dark mode': 'colors', storage: 'storagesense', 'night light': 'nightlight', printers: 'printers',
+  about: 'about', account: 'yourinfo', accounts: 'yourinfo', 'lock screen': 'lockscreen', taskbar: 'taskbar', 'focus assist': 'quiethours',
+  'start menu': 'personalization-start', fonts: 'fonts', 'speech': 'speech', 'mobile': 'mobile-devices', 'phone': 'mobile-devices',
+};
+function settingsPage(name: string): string | null {
+  const n = norm(name).replace(/^(the|my|open) /, '');
+  const m = n.match(/^(.+?) settings?$/) ?? n.match(/^settings? (?:for |of )?(.+)$/);
+  return m ? SETTINGS_PAGES[m[1].replace(/ (page|options)$/, '')] ?? null : null;
+}
+
+/** Wait until the app's window is really there, so the next step does not type into nothing. */
+async function waitForWindow(name: string, before: Set<number>, ms = 9000): Promise<string | undefined> {
+  if (!isWindows) return;
+  const want = norm(name).split(' ')[0];
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    await sleep(250);
+    let ws: WinInfo[];
+    try {
+      ws = listWindows();
+    } catch {
+      return;
+    }
+    const fresh = ws.find((w) => !before.has(w.hwnd) && !/^electron/i.test(w.process));
+    const match = ws.find((w) => w.focused && (norm(w.title).includes(want) || norm(w.process).includes(want)));
+    const win = fresh ?? match;
+    if (win) {
+      await sleep(fresh ? 900 : 250); // a new window draws its contents just after it appears
+      return win.title;
+    }
+  }
+}
+const windowsNow = () => {
+  try {
+    return new Set(isWindows ? listWindows().map((w) => w.hwnd) : []);
+  } catch {
+    return new Set<number>();
+  }
+};
+
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
 function score(query: string, candidate: string): number {
@@ -246,10 +295,16 @@ export const windowTools: ToolDef[] = [
           return { launched: best.a.name };
         }
       }
+      const before = windowsNow();
+      const page = settingsPage(name);
+      if (page) {
+        await shell.openExternal(`ms-settings:${page}`);
+        return { launched: `${name}`, window: await waitForWindow('settings', before) };
+      }
       if (alias) {
         if (alias.endsWith(':')) await shell.openExternal(alias);
         else startDetached('cmd.exe', ['/c', 'start', '""', alias]);
-        return { launched: name };
+        return { launched: name, window: await waitForWindow(name, before) };
       }
       warmAppIndex();
       const apps = (await appIndex) ?? [];
@@ -259,8 +314,10 @@ export const windowTools: ToolDef[] = [
         .sort((x, y) => y.s - x.s)[0];
       if (best) {
         startDetached('explorer.exe', [`shell:AppsFolder\\${best.a.id}`]);
-        return { launched: best.a.name };
+        return { launched: best.a.name, window: await waitForWindow(best.a.name, before) };
       }
+      // A made-up name run as a command only opens an empty console window.
+      if (/\s/.test(name.trim())) throw new Error(`There is no app called "${name}" on this PC. For a website use open_website; for a setting say which one.`);
       startDetached('cmd.exe', ['/c', 'start', '""', name]);
       return { launched: name, note: 'Not found in Start menu; attempted direct launch' };
     },

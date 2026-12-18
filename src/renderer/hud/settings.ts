@@ -274,6 +274,7 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
     const wakeBox = toggle(cfg.wakeWord !== false);
     const autoBox = toggle(!!cfg.startWithWindows);
     const keepBox = toggle(cfg.keepRunning !== false);
+    const watchBox = toggle(cfg.watchScreen !== false);
     const notif = choice([['important', 'Important'], ['all', 'All'], ['off', 'Off']], cfg.notifications ?? 'important');
     const approve = toggle(cfg.autoApprove);
 
@@ -345,6 +346,7 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
         group('Safety',
           item('Pause before risky clicks', 'Waits 3 seconds before a click that sends, posts or deletes.', pause),
           item('Run commands without asking', 'Not recommended. Commands and file changes would run with no question.', approve)),
+        group('Screen', item('Watch the screen', 'Keeps track of what opens, switches and pops up, looks when you ask about the screen, and tells you about error popups. Offline, nothing leaves this PC.', watchBox)),
         group('Notifications', item('Read aloud', 'Important: messages, calls and urgent ones. The rest are shown quietly. Ask "any notifications?" any time.', notif.el)),
         group('Start',
           item('Start with Windows', 'Starts when you sign in to Windows.', autoBox),
@@ -439,6 +441,7 @@ export function openSettings(cfg: AppConfig, firstRun = false, startPage: Settin
         reviewPause: pause.checked,
         startWithWindows: autoBox.checked,
         keepRunning: keepBox.checked,
+        watchScreen: watchBox.checked,
         notifications: notif.value as AppConfig['notifications'],
         tone: tone.value as AppConfig['tone'],
         humor: humor.value as AppConfig['humor'],

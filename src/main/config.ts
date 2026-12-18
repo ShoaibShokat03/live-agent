@@ -75,6 +75,7 @@ export function getConfig(): AppConfig {
     startWithWindows: saved.startWithWindows ?? true,
     keepRunning: saved.keepRunning ?? true,
     notifications: saved.notifications ?? 'important',
+    watchScreen: saved.watchScreen ?? true,
     tone: saved.tone ?? 'friendly',
     humor: saved.humor ?? 'light',
     energy: saved.energy ?? 'calm',

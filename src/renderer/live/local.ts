@@ -215,10 +215,18 @@ export const CLAIMS = /^\s*(typed|opened|clicked|closed|turned|switched|sent|sav
 
 const WRITE = /\b(write|type|likh(o|na|do|kar)?)\b|لکھ/i;
 /** Stop and cancel words: they end the background task too. */
+/** The user wants JARVIS to look at what is on the screen right now. */
+const LOOK = /\b(what('?s| is) (on|in) (my |the |this )?(screen|page|window)|what am i (looking at|doing|watching|seeing|reading)|what('?s| is) (this|that|happening|going on)|what (do|can) you see|look at (this|it|my screen|the screen)|see (this|my screen|the screen)|read (this|it|that|the screen|me this|it out)|describe (this|it|the screen|my screen)|explain (this|that|it)|summari[sz]e (this|it|the page)|which (app|window|page|video|song|site)|is (this|it) (correct|right|ok|okay))\b|\b(screen (pe|par|per)|dekho|dekh ?kar|kya chal raha|kya ho raha|ye kya|yeh kya|is page|parho|parh ?kar)\b|اسکرین|دیکھو|یہ کیا|کیا چل رہا/i;
+/** A whole picture to paint, not one shape: Gemma composes it part by part. */
+const SCENE = /\b(draw|paint|sketch|bana[oa]?)\b.*\b(landscape|scene|scenery|picture|village|beach|garden|city|sunset|sunrise|nature|view|mountains?|farm|park|tasveer|manzar)\b/i;
+const SCENE_NOTE =
+  '\n(Paint the whole picture yourself with several draw calls, one part at a time. For example: a path from x 0 to x 100 for the horizon, fill_at the sky and the ground with colours, then mountains, the sun, clouds, trees, a house or water, each with an outline colour and a fill colour, placed where they belong. Keep calling draw until the picture is complete, then say in one sentence what you painted.)';
+/** About something that just happened on the screen. */
+const JUST = /\b(just|happened|popup|pop-up|error|did i|was i|a moment ago|last (window|app|page))\b|ابھی|کیا ہوا/i;
 const STOP_WORDS = /\b(stop|cancel|enough|bas|ruko|rook|band karo)\b|(رکو|بس|بند کرو|روکو)/i;
 const URDU_QUESTION = /کیا|کون|کیوں|کب|کہاں|کیس|کتن|؟|سلام|شکریہ/;
 
-export interface LocalOptions { info: LocalInfo; config: () => AppConfig; wake: WakeWord; onThinking: (on: boolean) => void; onSleep: () => void; onControl: (c: 'settings' | 'memory' | 'learn' | 'voice', name?: string) => void; speakerNote: () => Promise<string>; deaf: () => boolean }
+export interface LocalOptions { info: LocalInfo; config: () => AppConfig; wake: WakeWord; onThinking: (on: boolean) => void; onSleep: () => void; onControl: (c: 'settings' | 'memory' | 'learn' | 'voice' | 'watch' | 'unwatch', name?: string) => void; speakerNote: () => Promise<string>; deaf: () => boolean }
 
 /** One request being worked on. In front it speaks; in the background it works quietly and reports at the end. */
 interface Run {
@@ -714,11 +722,16 @@ export class LocalClient implements AssistantClient {
     this.silent = true;
     // Only when the request points at the screen; otherwise it tempts a small model into using tools.
     const aboutScreen = /\b(this|here|it|page|window|screen|type|click|write|likho|yeh|ye|is ko|isko|yahan)\b/i.test(text);
-    const front = !aboutScreen ? undefined : (await hud.bootContext().catch(() => null))?.desktop.match(/In front: (.+?)\.(?: Popups|$)/)?.[1];
+    // Watching the screen: a few lines on what is there and what just happened, and the picture itself when asked about it.
+    const watching = this.opts.config().watchScreen !== false;
+    const look = watching && this.model.vision && LOOK.test(text) && !run.bg;
+    const seen = watching && (aboutScreen || look || JUST.test(text)) ? await hud.screenNow().catch(() => '') : '';
+    const picture = look ? (await hud.screenFrame(true).catch(() => null))?.data : undefined;
+    const front = !aboutScreen || seen ? undefined : (await hud.bootContext().catch(() => null))?.desktop.match(/In front: (.+?)\.(?: Popups|$)/)?.[1];
     for (const m of h) delete m.images; // old screenshots are only dead weight
     const known = await hud.memory.relevant(text).catch(() => [] as MemoryHit[]);
     if (!this.alive(run)) return;
-    h.push({ role: 'user', content: text + who + sofar + this.bgNote() + memoryNote(text, known) + (front ? `\n(Window in front: ${front})` : FRESH.test(text) && !/\b(my|screen|window|file|battery)\b/i.test(text) ? '\n(This needs fresh information: call search_web first, then answer from its results.)' : !known.length && KNOWLEDGE.test(text) && !ABOUT_PC.test(text) ? '\n(Answer from your own knowledge, no tools.)' : '') + this.todayNote(text) + (spoken && isUrdu(text) ? '\n(Heard by speech recognition: words may be misspelt.)' : '') + this.languageNote(text) });
+    h.push({ role: 'user', content: text + who + sofar + this.bgNote() + memoryNote(text, known) + (seen ? `\n(Live screen: ${seen})${picture ? '\n(The picture is the screen right now. Answer from what you see in it.)' : ''}` : front ? `\n(Window in front: ${front})` : FRESH.test(text) && !/\b(my|screen|window|file|battery)\b/i.test(text) ? '\n(This needs fresh information: call search_web first, then answer from its results.)' : !known.length && KNOWLEDGE.test(text) && !ABOUT_PC.test(text) ? '\n(Answer from your own knowledge, no tools.)' : '') + (SCENE.test(text) ? SCENE_NOTE : '') + this.todayNote(text) + (spoken && isUrdu(text) ? '\n(Heard by speech recognition: words may be misspelt.)' : '') + this.languageNote(text), ...(picture ? { images: [picture] } : {}) });
     let lastCall = '';
     let repeats = 0;
     let acted = !!sofar;

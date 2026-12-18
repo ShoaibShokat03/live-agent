@@ -49,6 +49,18 @@ async function part(raw: string, before: Before, whole: boolean): Promise<{ call
     return { call: { name: 'open_url', args: { url: siteUrl(site, unquote(words)) } }, say: `Here are the results for ${words}.`, instead: site.toLowerCase() === before.site };
   }
 
+  // "open file explorer and go to downloads": the folder itself.
+  m = s.match(/^(?:open )?(?:(?:the )?file explorer|explorer|files|this pc|my computer)? ?(?:and |then )?(?:go to|open|show(?: me)?) (?:the |my )?(downloads|documents|desktop|pictures|music|videos)(?: folder)?$/i);
+  if (m) return { call: { name: 'open_app', args: { name: `${m[1].toLowerCase()}/` } }, say: `Opened your ${m[1].toLowerCase()} folder.` };
+
+  // "open the display settings": the Settings page itself.
+  m = s.match(/^(?:open|show|go to) (?:the |my )?((?:display|sound|bluetooth|wi-?fi|network|battery|power|notifications?|privacy|update|windows update|mouse|keyboard|date and time|language|background|wallpaper|themes|colou?rs|storage|night light|printers|taskbar|lock screen|apps|default apps) settings)$/i);
+  if (m) return { call: { name: 'open_app', args: { name: m[1] } }, say: `Opened ${m[1]}.` };
+
+  // "open a new tab and go to wikipedia.org": the address bar of the new tab.
+  m = s.match(/^(?:open )?(?:a )?new tab (?:and|then|and then) (?:go to|open|visit) ((?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+\S*)$/i);
+  if (m) return { call: { name: 'press_keys', args: { keys: 'ctrl+t' } }, then: { name: 'type_text', args: { text: m[1], press_enter: true } }, say: `Opened ${m[1]} in a new tab.` };
+
   // "find price on this page": the browser's own find box.
   m = s.match(/^(?:find|search for|look for|dhoondo) (.+?) (?:on|in) (?:this|the) (?:page|website|site|document)$|^(.+?) (?:page|is page) (?:par|pe|mein) (?:dhoondo|talash karo)$/i);
   if (m) return { call: { name: 'press_keys', args: { keys: 'ctrl+f' } }, then: { name: 'type_text', args: { text: unquote(m[1] ?? m[2]) } }, say: `Looking for ${m[1] ?? m[2]}.` };
@@ -70,8 +82,48 @@ async function part(raw: string, before: Before, whole: boolean): Promise<{ call
 }
 
 /** The steps of a request, or null when its first part already needs the model. */
+/** "calculate 12 times 7", "add 250 and 175" -> 12*7 and its answer. */
+export function calcOf(text: string): { expr: string; result: number; said: string } | null {
+  const t = text.toLowerCase().replace(/,/g, '');
+  const n = '(\\d+(?:\\.\\d+)?)';
+  const forms: [RegExp, string, (a: number, b: number) => number, string][] = [
+    [new RegExp(`${n}\\s*(?:times|x|\\*|×|multiplied by|into)\\s*${n}`), '*', (a, b) => a * b, 'times'],
+    [new RegExp(`multiply ${n} (?:by|and|with) ${n}`), '*', (a, b) => a * b, 'times'],
+    [new RegExp(`${n}\\s*(?:plus|\\+)\\s*${n}`), '+', (a, b) => a + b, 'plus'],
+    [new RegExp(`add ${n} (?:and|to|plus) ${n}`), '+', (a, b) => a + b, 'plus'],
+    [new RegExp(`${n}\\s*(?:minus|-|−)\\s*${n}`), '-', (a, b) => a - b, 'minus'],
+    [new RegExp(`subtract ${n} from ${n}`), '-', (a, b) => a - b, 'minus'],
+    [new RegExp(`${n}\\s*(?:divided by|/|÷|over)\\s*${n}`), '/', (a, b) => a / b, 'divided by'],
+    [new RegExp(`divide ${n} by ${n}`), '/', (a, b) => a / b, 'divided by'],
+  ];
+  for (const [re, op, f, word] of forms) {
+    const m = t.match(re);
+    if (!m) continue;
+    let [a, b] = [Number(m[1]), Number(m[2])];
+    if (/subtract/.test(re.source)) [a, b] = [b, a];
+    const result = Math.round(f(a, b) * 1e6) / 1e6;
+    if (!Number.isFinite(result)) return null;
+    return { expr: `${a}${op}${b}`, result, said: `${a} ${word} ${b}` };
+  }
+  return null;
+}
+
 export async function planFor(text: string): Promise<Plan | null> {
   if (text.length > 300 || /\?\s*$/.test(text) || ownCommand(text)) return null;
+  const whole = text.trim().replace(/[.!۔\s]+$/, '');
+  // "open file explorer and go to the downloads folder": the folder itself, in one step.
+  let w = whole.match(/^(?:please )?(?:open )?(?:the )?(?:file explorer|explorer|files|this pc|my computer)(?:,| and| then)+ (?:go to|open|show(?: me)?) (?:the |my )?(downloads|documents|desktop|pictures|music|videos)(?: folder)?$/i);
+  if (w) return { steps: [{ name: 'open_app', args: { name: `${w[1].toLowerCase()}/` } }], complete: true, say: `Opened your ${w[1].toLowerCase()} folder.` };
+  // A sum in Calculator: press its keys in the app, so the answer shows there.
+  const sum = /calculator/i.test(whole) ? calcOf(whole) : null;
+  if (sum) {
+    const keys = [...sum.expr].map((c) => ({ '*': 'shift+8', '+': 'shift+=', '-': '-', '/': '/', '.': '.' })[c] ?? c);
+    return {
+      steps: [/\bopen\b/i.test(whole) ? { name: 'open_app', args: { name: 'calculator' } } : { name: 'window_control', args: { target: 'Calculator', action: 'focus' } }, { name: 'press_keys', args: { keys: 'escape' } }, ...keys.map((k) => ({ name: 'press_keys', args: { keys: k } })), { name: 'press_keys', args: { keys: 'enter' } }],
+      complete: true,
+      say: `${sum.said} is ${sum.result}.`,
+    };
+  }
   const parts = partsOf(text);
   if (!parts.length || parts.length > 8) return null;
   const steps: Call[] = [];

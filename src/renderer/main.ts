@@ -168,13 +168,17 @@ async function pushFrame(force = false) {
   } catch {}
 }
 
+/** Offline, the screen is watched on this PC: what opens, switches and pops up, and a fresh look when asked. */
+async function setWatch(on: boolean) {
+  cfg = await hud.setConfig({ watchScreen: on });
+  setFlag('btn-vision', on);
+  toast(on ? 'Watching your screen' : 'Stopped watching your screen', on ? 'I keep track of what opens, switches and pops up, and look when you ask about the screen. Nothing leaves this PC.' : 'I only look when a task needs it.', 'info', 5);
+}
+
 async function setVision(on: boolean) {
   clearInterval(visionTimer);
   visionTimer = 0;
-  if (on && local) {
-    toast('Offline mode', 'The local model looks at your screen when a task needs it, instead of watching all the time.', 'info', 6);
-    on = false;
-  }
+  if (local) return void (on !== (cfg.watchScreen !== false) && setWatch(on));
   if (on) {
     pushFrame(true);
     visionTimer = window.setInterval(pushFrame, 1000);
@@ -243,7 +247,7 @@ async function startSession(engine?: LocalInfo | null) {
   local = null;
   drops = 0;
   hud.local.setActive(!!offline);
-  if (offline) setVision(false);
+  if (offline) setFlag('btn-vision', cfg.watchScreen !== false);
   const me = ++sessionNo;
   const callbacks: LiveCallbacks = {
     onState: (s, detail) => {
@@ -413,6 +417,13 @@ let pendingReconnect = false;
 let voicePct = 0;
 
 /** "(Sara is speaking.)" for the model, waiting briefly for the check that is still running. */
+/** Something went wrong on the screen (an error popup, a frozen app): point it out. */
+function screenAlert(text: string) {
+  toast('On your screen', text, 'warning', 8);
+  if (local) return local.announce(text);
+  client?.sendText(`[SYSTEM EVENT] Seen on the user's screen: ${text} Tell the user in one short sentence, in the language you are speaking with them.`);
+}
+
 /** A notification arrived: show it, and say the important ones without disturbing an answer. */
 function notified(n: { app: string; title: string; body: string; important: boolean; speak: boolean }) {
   const body = n.body.length > 140 ? n.body.slice(0, 140) + '…' : n.body;
@@ -473,8 +484,12 @@ async function learnVoice(name?: string) {
   if (result) local?.tell(result);
 }
 
-function onControl(c: 'settings' | 'memory' | 'learn' | 'voice', name?: string) {
+function onControl(c: 'settings' | 'memory' | 'learn' | 'voice' | 'watch' | 'unwatch', name?: string) {
   if (c === 'voice') return void learnVoice(name);
+  if (c === 'watch' || c === 'unwatch') {
+    setWatch(c === 'watch');
+    return void local?.tell(c === 'watch' ? "I'm watching your screen. I'll tell you if something goes wrong." : "All right, I've stopped watching your screen.");
+  }
   if (c !== 'learn') return void settings(false, c === 'memory' ? 'Memory' : undefined);
   hud.memory.learnFile().then(
     (r) => r && toast('Learned', `${r.learned} · ask me about it`, 'success', 6),
@@ -495,7 +510,7 @@ function wireUi() {
   $('#orb').onclick = () => (document.body.classList.contains('mini') ? controls.setMini(false) : setMic(!live));
   $('#btn-more').onclick = () => document.body.classList.toggle('more');
   $('#more').addEventListener('click', (e) => (e.target as HTMLElement).closest('button') && document.body.classList.remove('more'));
-  $('#btn-vision').onclick = () => setVision(!visionTimer);
+  $('#btn-vision').onclick = () => (local ? setWatch(cfg.watchScreen === false) : setVision(!visionTimer));
   $('#btn-camera').onclick = () =>
     perception.cameraOn ? perception.stopCamera() : perception.startCamera(true).catch((e) => toast('Camera unavailable', String(e?.message ?? e), 'error'));
   $('#btn-type').onclick = () => {
@@ -528,7 +543,7 @@ function wireUi() {
 
   hud.onHotkey((a) => {
     if (a === 'toggle-mic') setMic(!live);
-    if (a === 'toggle-vision') setVision(!visionTimer);
+    if (a === 'toggle-vision') local ? setWatch(cfg.watchScreen === false) : setVision(!visionTimer);
     if (a === 'toggle-hud') controls.setMini(false);
   });
   const stopBtn = h('button', { id: 'stop-task', 'data-hit': true, title: 'Or press Esc twice' }, 'Stop');
@@ -580,6 +595,7 @@ function wireUi() {
       return;
     }
     if (e.type === 'notification') return void notified(e);
+    if (e.type === 'screen') return void screenAlert(e.text);
     if (e.type === 'device') {
       toast('Hardware', e.text, 'info', 6);
       client?.sendText(`[SYSTEM EVENT] ${e.text}. Mention it in one short sentence only if useful to the user.`);
@@ -679,7 +695,7 @@ const testTurn = (start: () => void) =>
       turnDone = () => {};
       resolve({ ms: Math.round(performance.now() - t0), first_ms: first, heard: turn.user, vosk: local?.lastRough, text: turn.ai, tools: [...turn.tools] });
     };
-    const t = setTimeout(finish, 90000);
+    const t = setTimeout(finish, (window as any).__turnLimit ?? 90000);
     turnDone = finish;
     start();
   });

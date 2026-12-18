@@ -40,6 +40,7 @@ const bridge: HudBridge = {
   matchApp: (name) => ipcRenderer.invoke('apps:match', name),
   stats: () => ipcRenderer.invoke('stats:get'),
   screenFrame: (force) => ipcRenderer.invoke('screen:frame', force),
+  screenNow: () => ipcRenderer.invoke('screen:now'),
   putVisual: (id, html) => ipcRenderer.invoke('visual:put', id, html),
   setHitRects: (rects) => ipcRenderer.send('hit:rects', rects),
   setHitLock: (locked) => ipcRenderer.send('hit:lock', locked),

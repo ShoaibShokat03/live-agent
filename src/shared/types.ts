@@ -88,6 +88,8 @@ export interface AppConfig {
   keepRunning: boolean;
   /** important = speak messages, calls and urgent ones; all = speak every one; off = never. */
   notifications: 'important' | 'all' | 'off';
+  /** Keep an eye on the screen: what opens, switches and pops up, and a fresh look when asked about it. */
+  watchScreen: boolean;
   /** Personality builder. */
   tone: 'formal' | 'friendly' | 'casual';
   humor: 'none' | 'light' | 'witty';
@@ -138,6 +140,7 @@ export type AppEvent =
   | { type: 'voice-download'; pct: number }
   | { type: 'model-download'; name: string; pct: number; done?: boolean; error?: string }
   | { type: 'timer'; id: string; label: string } | { type: 'voice-model'; pct: number } | { type: 'device'; text: string } | { type: 'wake-model'; pct: number } | { type: 'notice'; title: string; text: string }
+  | { type: 'screen'; text: string }
   | { type: 'notification'; id: number; at: number; app: string; title: string; body: string; important: boolean; speak: boolean };
 
 export interface Turn { at: number; user: string; ai: string; tools: string[] }
@@ -203,6 +206,8 @@ export interface HudBridge {
   stats(): Promise<StatsSnapshot>;
   /** Latest screen frame; null when nothing changed since the last one. force = always send. */
   screenFrame(force?: boolean): Promise<(ToolImage & { width: number; height: number }) | null>;
+  /** What is on the screen now and what happened just before ('' when not watching). */
+  screenNow(): Promise<string>;
   /** Stores AI-generated HTML in the main process and returns its sandboxed visual:// URL. */
   putVisual(id: string, html: string): Promise<string>;
   /** Window-local rects [x, y, w, h] of clickable HUD elements; everything else is click-through. */

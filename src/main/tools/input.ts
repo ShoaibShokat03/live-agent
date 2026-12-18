@@ -1,6 +1,6 @@
 import { paste } from '../native/paste';
 import { toPhysical } from '../coords';
-import { chord, click, cursorPos, glide, isWindows, keyDown, keyUp, listWindows, mouseDown, mouseUp, rawChord, setCursor, sleep, vk, wheel, type Button } from '../native/win32';
+import { chord, click, cursorPos, focusWindow, glide, isWindows, keyDown, keyUp, listWindows, mouseDown, mouseUp, rawChord, setCursor, sleep, vk, wheel, type Button } from '../native/win32';
 import { isMac, osa } from '../native/mac';
 import { obj, type ToolContext, type ToolDef } from './registry';
 import { ensureAppForeground } from './windows';
@@ -119,11 +119,21 @@ export const inputTools: ToolDef[] = [
       keys: { type: 'string', description: 'Single combo, keys joined by +' },
       sequence: { type: 'array', items: { type: 'string' }, description: 'Several combos pressed in order' },
       repeat: { type: 'integer', minimum: 1, maximum: 50, default: 1 },
+      browser: { type: 'boolean', description: 'Browser keys (tabs, back, reload): send them to the browser even if another window is in front' },
     }),
-    async run({ keys, sequence, repeat }) {
+    async run({ keys, sequence, repeat, browser }) {
       const combos: string[] = sequence?.length ? sequence : keys ? [keys] : [];
       if (!combos.length) throw new Error('Provide keys or sequence');
       combos.forEach((c) => c.split('+').forEach((k) => vk(k))); // validate before pressing anything
+      if (browser && isWindows) {
+        const BROWSER = /^(chrome|msedge|firefox|brave|opera|vivaldi)\.exe$/i;
+        const ws = listWindows().filter((w) => !w.minimized && !w.dialog);
+        const top = ws.find((w) => BROWSER.test(w.process)); // windows are listed front to back
+        if (top && !ws.find((w) => w.focused && BROWSER.test(w.process))) {
+          focusWindow(top.hwnd);
+          await sleep(150);
+        }
+      }
       await ensureAppForeground();
       for (let r = 0; r < repeat; r++) for (const c of combos) {
         await rawChord(c); // exactly what the AI asked for (no ctrl→cmd translation on macOS)

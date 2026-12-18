@@ -6,7 +6,7 @@ import { hud } from '../bridge';
 import { ownCommand } from './own';
 import { urduCommand } from './urdu';
 
-export interface Quick { call?: { name: string; args: Record<string, unknown> }; say?: string | ((result: any) => string); control?: 'stop' | 'sleep' | 'settings' | 'memory' | 'learn' | 'voice'; name?: string }
+export interface Quick { call?: { name: string; args: Record<string, unknown> }; say?: string | ((result: any) => string); control?: 'stop' | 'sleep' | 'settings' | 'memory' | 'learn' | 'voice' | 'watch' | 'unwatch'; name?: string }
 
 export const SITES: Record<string, string> = {
   youtube: 'https://www.youtube.com', google: 'https://www.google.com', gmail: 'https://mail.google.com', facebook: 'https://www.facebook.com',
@@ -27,6 +27,8 @@ const sayNotes = (r: any) => {
   return `${list.length === 1 ? 'One notification' : `${list.length} notifications`}. ${top}.`;
 };
 const keys = (k: string, say = ''): Quick => ({ call: { name: 'press_keys', args: { keys: k } }, say });
+/** Tab keys belong to the browser, even when another window is in front. */
+const tabKeys = (k: string): Quick => ({ call: { name: 'press_keys', args: { keys: k, browser: true } } });
 
 const flip = (device: 'wifi' | 'bluetooth', on: boolean): Quick => ({ call: { name: 'switch_device', args: { device, value: on ? 'on' : 'off' } }, say: `${device === 'wifi' ? 'Wi-Fi' : 'Bluetooth'} is ${on ? 'on' : 'off'}.` });
 const light = (value: string): Quick => ({ call: { name: 'switch_device', args: { device: 'brightness', value } }, say: (r) => `Brightness ${r?.brightness ?? value} percent.` });
@@ -36,6 +38,8 @@ const RADIO = '(wi ?fi|bluetooth|blue tooth)';
 const RULES: [RegExp, (m: RegExpMatchArray) => Quick][] = [
   [/^(stop|cancel|ruko|ruk jao|bas|bas karo|chup|quiet|shut up|stop it|rehne do)$/, () => ({ control: 'stop' })],
   [/^(go to sleep|sleep|stand by|so jao)$/, () => ({ control: 'sleep' })],
+  [/^(please )?(watch|keep (an )?eye on|monitor|keep watching) (my|the) screen( please| for me)?$|^(meri )?screen (dekhte raho|par nazar rakho|watch karo)$/, () => ({ control: 'watch' })],
+  [/^(please )?(stop|don't|do not) (watching|monitoring|looking at) (my|the) screen$|^(meri )?screen (mat dekho|dekhna band karo)$/, () => ({ control: 'unwatch' })],
   [/^(turn )?(the )?(volume|sound) up$|^(increase|raise) (the )?(volume|sound)$|^louder$|^(awaz|awaaz|volume) (barhao|barha do|tez karo|zyada karo)$/, () => media('volume_up')],
   [/^(turn )?(the )?(volume|sound) down$|^(decrease|lower|reduce) (the )?(volume|sound)$|^quieter$|^(awaz|awaaz|volume) (kam karo|kam kar do|ahista karo)$/, () => media('volume_down')],
   [/^(un)?mute( the sound| sound| it)?$|^(awaz|awaaz) (band karo|band kar do|kholo)$/, () => media('mute')],
@@ -55,10 +59,10 @@ const RULES: [RegExp, (m: RegExpMatchArray) => Quick][] = [
   [/^lock( the| my| this)?( pc| computer| screen| laptop)?$|^(pc|computer|screen|laptop) lock karo$/, () => ({ call: { name: 'system_power', args: { action: 'lock' } }, say: 'Locking the screen.' })],
   [/^(go )?back$|^wapas( jao)?$|^peeche( jao)?$/, () => keys('alt+left')],
   [/^(go )?forward$|^aage( jao)?$/, () => keys('alt+right')],
-  [/^(next|agla|agli) tab$|^(go to |switch to )?(the )?next tab$/, () => keys('ctrl+tab')],
-  [/^(previous|pichla|pichli|last) tab$|^(go to |switch to )?(the )?previous tab$/, () => keys('ctrl+shift+tab')],
-  [/^(?:go to |switch to |open )?tab (?:number )?([1-8])$|^(?:go to |switch to )?(?:the )?(first|second|third|fourth|fifth) tab$/, (m) => keys(`ctrl+${m[1] ?? { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 }[m[2] as 'first']}`)],
-  [/^(reopen|restore|open)( the)? (closed|last closed) tab$/, () => keys('ctrl+shift+t')],
+  [/^(next|agla|agli) tab$|^(go to |switch to )?(the )?next tab$/, () => tabKeys('ctrl+tab')],
+  [/^(previous|pichla|pichli|last) tab$|^(go to |switch to )?(the )?previous tab$/, () => tabKeys('ctrl+shift+tab')],
+  [/^(?:go to |switch to |open )?tab (?:number )?([1-8])$|^(?:go to |switch to )?(?:the )?(first|second|third|fourth|fifth) tab$/, (m) => tabKeys(`ctrl+${m[1] ?? { first: 1, second: 2, third: 3, fourth: 4, fifth: 5 }[m[2] as 'first']}`)],
+  [/^(reopen|restore|open)( the)? (closed|last closed) tab$/, () => tabKeys('ctrl+shift+t')],
   [/^zoom in$|^(make it|make the page) bigger$|^bara karo$/, () => keys('ctrl+=')],
   [/^zoom out$|^(make it|make the page) smaller$|^chota karo$/, () => keys('ctrl+-')],
   [/^(reset|normal) zoom$|^zoom (reset|normal|100%?)$/, () => keys('ctrl+0')],
@@ -77,7 +81,7 @@ const RULES: [RegExp, (m: RegExpMatchArray) => Quick][] = [
   [/^redo( that| it)?$/, () => keys('ctrl+y')],
   [/^cut( that| it| this)?$/, () => keys('ctrl+x')],
   [/^(new|open( a)? new) tab$|^(naya|nayi) tab( kholo)?$/, () => keys('ctrl+t')],
-  [/^close (this |the )?tab$|^tab band karo$/, () => keys('ctrl+w')],
+  [/^close (this |the )?tab$|^tab band karo$/, () => tabKeys('ctrl+w')],
   [/^(refresh|reload)( the page| page)?$/, () => keys('f5')],
   [/^copy( that| it| this)?$/, () => keys('ctrl+c')],
   [/^paste( that| it| this)?$/, () => keys('ctrl+v')],

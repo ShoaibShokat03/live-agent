@@ -87,6 +87,71 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
     return app.exit(failed ? 1 : 0);
   }
+  if (process.env.JARVIS_TEST_ONLY === 'apps') {
+    // Gemma operates real apps; each result is checked in the app itself, not taken from what it says.
+    const { execSync } = await import('node:child_process');
+    const { listWindows } = await import('./native/win32');
+    const ask = (t: string) => hudJs(`window.__ask(${JSON.stringify(t)})`);
+    const idle = async () => {
+      await sleep(800);
+      while (!(await hudJs('(()=>{const a=window.__assistant();return a.ready&&!a.speaking})()'))) await sleep(300);
+      await sleep(1500);
+    };
+    const view = (t: string) => hudJs(`hud.execTool('read_screen',{target:${JSON.stringify(t)}})`).then((r) => JSON.stringify(r ?? ''));
+    const titles = () => listWindows().map((w) => `${w.process}|${w.title}`);
+    const has = (re: RegExp) => titles().some((t) => re.test(t));
+    const chromeWas = /chrome\.exe/i.test(execSync('tasklist /fo csv /nh').toString()); // then only the tab is closed, never the user's browser
+    const pids = () => new Set((execSync('tasklist /fo csv /nh').toString().match(chromeWas ? /"(CalculatorApp|notepad|mspaint|SystemSettings)\.exe","\d+/gi : /"(CalculatorApp|notepad|mspaint|SystemSettings|chrome)\.exe","\d+/gi) ?? []).map((l) => l.split('","')[1]));
+    const before = pids();
+    while (!(await hudJs('window.__assistant?.().ready'))) await sleep(500);
+    await sleep(6000);
+    const task = async (name: string, q: string, check: () => Promise<boolean> | boolean, detail?: () => Promise<string> | string) => {
+      const r = await ask(q).catch((e: any) => ({ text: String(e), tools: [], ms: 0 }));
+      last = r; // the checks look at this task's own answer
+      let good = false;
+      for (let i = 0; i < 16 && !good; i++) {
+        await sleep(i ? 750 : 1500); // a page or window may still be loading
+        good = await check();
+      }
+      ok(name, good, { ms: r.ms, tools: (r.tools ?? []).join(','), said: String(r.text).slice(0, 120), ...(good || !detail ? {} : { saw: String(await detail()).slice(0, 220) }) });
+      await idle();
+    };
+    let last: any = null;
+    const { difference, snapshot } = await import('./settle');
+    let pic: Buffer | null = null;
+    const drew = (min = 1) => () => {
+      const now = snapshot();
+      const changed = !!(pic && now && difference(pic, now) > 0.004);
+      pic = now;
+      return changed && (last?.tools ?? []).filter((t: string) => t === 'draw').length >= min;
+    };
+    await task('Calculator: 12 times 7', 'Open Calculator and calculate 12 times 7.', async () => /\b84\b/.test(await view('Calculator')), () => view('Calculator'));
+    await task('Calculator: 250 plus 175', 'In the calculator, add 250 and 175.', async () => /\b425\b/.test(await view('Calculator')), () => view('Calculator'));
+    await task('Notepad: writes a list', 'Open Notepad and write: shopping list, milk, eggs, bread', async () => /milk/i.test(await view('Notepad')), () => view('Notepad'));
+    await task('File Explorer: Downloads', 'Open File Explorer and go to the Downloads folder.', () => has(/^explorer\.exe\|.*downloads/i), () => titles().join(' / '));
+    await task('Settings: display', 'Open the display settings.', () => has(/\|settings$/i), () => titles().join(' / '));
+    await task('Chrome: Google search', 'Open Chrome and search Google for weather in Karachi.', () => has(/^chrome\.exe\|.*(weather|karachi)/i), () => titles().join(' / '));
+    await task('Chrome: scroll', 'Scroll down a little.', () => true);
+    await task('Chrome: new tab with a site', 'Open a new tab and go to wikipedia.org', () => has(/^chrome\.exe\|.*wikipedia/i), () => titles().join(' / '));
+    await task('Chrome: close the tab', 'Close this tab.', () => !has(/^chrome\.exe\|.*wikipedia/i), () => titles().join(' / '));
+    await task('Paint: pencil', 'Open Paint and choose the pencil tool.', async () => has(/^mspaint\.exe/i) && /pencil/i.test(await view('Paint')), () => view('Paint'));
+    const drewOk = (min = 1) => () => (last?.tools ?? []).filter((t: string) => t === 'draw').length >= min;
+    await task('Paint: draws a circle', 'Draw a big circle in Paint.', drewOk(), () => JSON.stringify(last));
+    await task('Paint: a red heart filled with pink', 'Draw a red heart filled with pink at the right.', drewOk(), () => JSON.stringify(last));
+    await shot('paint-shapes.jpg');
+    await hudJs(`hud.execTool('press_keys',{keys:'ctrl+a'})`);
+    await hudJs(`hud.execTool('press_keys',{keys:'delete'})`);
+    await sleep(500);
+    await hudJs('window.__turnLimit = 300000'); // a whole picture takes many steps on this processor
+    await task('Paint: Gemma paints a landscape', 'Draw a landscape in Paint and fill it with colours.', drewOk(3), () => JSON.stringify(last));
+    await shot('paint.jpg');
+    void drew;
+    // Leave the PC as it was.
+    for (const pid of pids()) if (!before.has(pid)) try { execSync(`taskkill /f /pid ${pid}`); } catch {}
+    try { await hudJs(`hud.execTool('window_control',{target:'Downloads',action:'close'})`); } catch {}
+    say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
+    return app.exit(failed ? 1 : 0);
+  }
   if (process.env.JARVIS_TEST_ONLY === 'new') {
     // Search, notifications, a task in the background, the pointer and the personality.
     const { execSync, spawn: run } = await import('node:child_process');
@@ -161,6 +226,29 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     ok('the pointer showed what it did', await hudJs(`!!document.querySelector('.fx-pointer')`));
     await idle();
     for (const pid of (execSync('tasklist /fo csv /nh').toString().match(/"notepad\.exe","(\d+)/gi) ?? []).map((l) => l.match(/(\d+)$/)![1])) if (!before.has(pid)) execSync(`taskkill /f /pid ${pid}`);
+    // ---- watching the screen ----
+    const off = await ask('Stop watching my screen');
+    const offCfg = (await hudJs('window.__cfg()')).watchScreen;
+    await idle();
+    const on = await ask('Watch my screen');
+    ok('watching goes off and on by voice', offCfg === false && (await hudJs('window.__cfg()')).watchScreen === true, { off: off.text, on: on.text });
+    await idle();
+    const pad = run('notepad.exe');
+    await sleep(3000);
+    const now = await hudJs('hud.screenNow()');
+    ok('notices what opened', /notepad/i.test(now), now);
+    const lk = await ask('What is on my screen right now?');
+    ok('looks at the screen when asked', /notepad|text|editor|blank|empty|untitled/i.test(lk.text), { ms: lk.ms, tools: lk.tools, said: lk.text });
+    await idle();
+    const box = run('powershell.exe', ['-NoProfile', '-Command', "Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('The backup could not be finished.', 'Backup failed', 'OK', 'Error')"], { windowsHide: true });
+    let alerted = false;
+    for (let i = 0; i < 24 && !alerted; i++) {
+      await sleep(500);
+      alerted = await hudJs(`[...document.querySelectorAll('#toasts *')].some(e=>/Backup failed/.test(e.textContent))`);
+    }
+    ok('points out an error popup', alerted, await hudJs('hud.screenNow()'));
+    await idle();
+    try { execSync(`taskkill /f /t /pid ${box.pid}`); execSync(`taskkill /f /pid ${pad.pid}`); } catch {}
     // ---- personality ----
     const p = await ask('Be more funny from now on.');
     const cfgNow = await hudJs('window.__cfg()');

@@ -41,6 +41,8 @@ import { embedVoice, loadVoiceModel, voiceSex } from './voiceprint';
 import { matchApp, warmAppIndex, windowTools } from './tools/windows';
 import { webTools } from './tools/web';
 import { notificationTools, startNotificationWatch } from './notifications';
+import { drawTools } from './tools/draw';
+import { screenNow, watchScreen } from './screen-watch';
 import { keepAlive, quitOnPurpose, startWithWindows } from './keepalive';
 
 // Sandboxed origin for AI-generated interactive visuals (HTML/JS panels). Isolated from the HUD.
@@ -70,7 +72,7 @@ register([
     parameters: obj({ level: { type: 'string', enum: ['error', 'warn', 'all'], default: 'error' }, limit: { type: 'integer', default: 30, maximum: 200 }, date: { type: 'string', description: 'YYYY-MM-DD (default: last 3 days)' } }),
     run: ({ level, limit, date }) => readLogs({ level, limit, date }),
   },
-  ...agentSettingsTools, ...smartTools, ...fileOpsTools, ...deviceTools, ...webAgentTools, ...contextTools, ...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...notificationTools, ...memoryTools]);
+  ...agentSettingsTools, ...smartTools, ...fileOpsTools, ...deviceTools, ...webAgentTools, ...contextTools, ...uiTools, ...inputTools, ...windowTools, ...screenTools, ...systemTools, ...fileTools, ...webTools, ...notificationTools, ...drawTools, ...memoryTools]);
 
 let win: BrowserWindow | null = null;
 let mcpReady: Promise<unknown> = Promise.resolve();
@@ -210,6 +212,11 @@ function setCapture(on: boolean) {
   hit.capturing = on;
   if (ignoring === !on) return;
   win.setIgnoreMouseEvents(!on);
+}
+
+/** Watch the screen (when the setting is on); JARVIS's own clicks don't count as news. */
+function watch(on: boolean) {
+  watchScreen(on, ctx, () => hit.agent > 0, () => getConfig().notifications !== 'off');
 }
 
 function startHitPolling() {
@@ -366,6 +373,7 @@ function registerIpc() {
     setPace(cfg.cursorSpeed);
     if ('startWithWindows' in patch) startWithWindows(cfg.startWithWindows);
     if ('keepRunning' in patch) keepAlive(cfg.keepRunning);
+    if ('watchScreen' in patch) watch(cfg.watchScreen);
     return cfg;
   });
   ipcMain.handle('app:hotkeys', () => hotkeys);
@@ -408,6 +416,7 @@ ipcMain.handle('voice:prepare', async (_e, lang: string, gender: string) => void
   // Continuous vision stream: never hides the HUD (no flicker); precise tools take clean shots.
   // Unchanged frames are skipped (resent every 5 s), which saves tokens and bandwidth.
   let sent: Buffer | null = null, sentAt = 0;
+  ipcMain.handle('screen:now', () => screenNow());
   ipcMain.handle('screen:frame', (_e, force?: boolean) => {
     const now = snapshot();
     if (!force && now && sent && Date.now() - sentAt < 5000 && difference(now, sent) < 0.002) return null;
@@ -558,6 +567,7 @@ app.whenReady().then(() => {
   mcpReady = connectMcp();
   setTimeout(() => startDeviceWatch(ctx), 3000);
   setTimeout(() => startNotificationWatch(ctx, () => getConfig().notifications), 4000);
+  setTimeout(() => watch(getConfig().watchScreen), 3000);
   installCaptureGuard();
   if (!process.env.JARVIS_OFFLINE_TEST && !process.env.JARVIS_SELFTEST) startWithWindows(getConfig().startWithWindows);
   keepAlive(getConfig().keepRunning);
