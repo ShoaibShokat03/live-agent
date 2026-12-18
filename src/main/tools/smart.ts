@@ -12,7 +12,7 @@ import { ocrLines, readScreen } from '../native/ocr';
 import { paste, typeOrPaste } from '../native/paste';
 import { chord, click, glide, isWindows, sleep } from '../native/win32';
 import { isOffline, locate } from '../vision';
-import { mappedElement, readyList, stillLoading } from '../on-screen';
+import { mappedElement, readyList, screenMap, stillLoading } from '../on-screen';
 import { obj, type ToolContext, type ToolDef } from './registry';
 import { beforeClick } from './review';
 import { resolveTarget } from './ui';
@@ -172,6 +172,12 @@ async function clickFound(ctx: ToolContext, f: Found, button: 'left' | 'right', 
 const notFound = (t: string) => new Error(`"${t}" is not visible. Use read_screen to see what is there, scroll, or open the right window.`);
 const NTH = { type: 'integer', minimum: 1, default: 1, description: 'Which match, when several have the same name' } as const;
 
+/** After a click: the fresh numbered list, so a menu that just opened can be clicked by number next. */
+async function nowOnScreen(): Promise<string> {
+  await sleep(350);
+  return screenMap(32, true).catch(() => '');
+}
+
 /** A numbered item from the screen map: no search, the mouse goes straight to where it was seen. */
 async function fromMap(n: number): Promise<Found> {
   const e = await mappedElement(n);
@@ -187,7 +193,7 @@ export const smartTools: ToolDef[] = [
     async run({ number, action }, ctx) {
       const f = await fromMap(Number(number));
       await clickFound(ctx, f, action === 'right_click' ? 'right' : 'left', action === 'double_click' ? 2 : 1);
-      return { clicked: f.label, found_by: f.via };
+      return { clicked: f.label, found_by: f.via, now_on_screen: await nowOnScreen() };
     },
   },
   {
@@ -219,7 +225,7 @@ export const smartTools: ToolDef[] = [
       const f = await findTarget(target, { nth });
       if (!f) throw notFound(target);
       await clickFound(ctx, f, action === 'right_click' ? 'right' : 'left', action === 'double_click' ? 2 : 1);
-      return { clicked: f.label, found_by: f.via, ...(f.others ? { same_name: f.others, hint: 'use nth for another match' } : {}) };
+      return { clicked: f.label, found_by: f.via, now_on_screen: await nowOnScreen(), ...(f.others ? { same_name: f.others, hint: 'use nth for another match' } : {}) };
     },
   },
   {

@@ -7,7 +7,7 @@
 import { watchers } from './desktop-watch';
 import { guard, INPUT_TOOLS } from './guard';
 import { scanElements, type Element } from './native/elements';
-import { focusWindow, isWindows, sleep } from './native/win32';
+import { focusWindow, isWindows, openMenu, sleep } from './native/win32';
 import { settle, snapshot } from './settle';
 import { hooks } from './tools/registry';
 import { resolveTarget } from './tools/ui';
@@ -61,11 +61,13 @@ let mapped: { hwnd: number; els: Element[] } | null = null;
  * A short numbered list of what can be clicked or typed into in the window in front, from the list
  * read ahead of time. The model answers with a number and the mouse goes straight there.
  */
-export async function screenMap(max = 32): Promise<string> {
+export async function screenMap(max = 32, fresh = false): Promise<string> {
   if (!isWindows) return '';
-  const win = await resolveTarget('foreground').catch(() => null);
+  // An open menu is what the next click is for: list its items instead of the window behind it.
+  const menu = openMenu();
+  const win = menu ? { hwnd: menu, title: 'Open menu' } : await resolveTarget('foreground').catch(() => null);
   if (!win?.hwnd) return '';
-  const els = (await readyList(win.hwnd, win.title)) ?? (await scanElements(win.hwnd, 900, true, true).catch(() => [] as Element[]));
+  const els = (!fresh && !menu ? await readyList(win.hwnd, win.title) : null) ?? (await scanElements(win.hwnd, 900, true, true).catch(() => [] as Element[]));
   const seen = new Set<string>();
   const pick = els
     .filter((e) => e.en && e.w > 3 && e.h > 3 && ACTABLE.has(e.t) && (e.n.trim() || e.t === 'Edit' || e.t === 'Document') && !CHROME.test(e.n.trim()))
@@ -83,7 +85,8 @@ export async function screenMap(max = 32): Promise<string> {
 
 /** An element from the last map, if that window is still the one in front. */
 export async function mappedElement(n: number): Promise<Element | null> {
-  const win = await resolveTarget('foreground').catch(() => null);
+  const menu = openMenu();
+  const win = menu ? { hwnd: menu } : await resolveTarget('foreground').catch(() => null);
   if (!mapped || !win || win.hwnd !== mapped.hwnd) return null;
   return mapped.els[n - 1] ?? null;
 }

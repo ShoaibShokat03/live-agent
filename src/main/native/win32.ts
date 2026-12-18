@@ -132,6 +132,14 @@ export async function glide(x: number, y: number, ms?: number) {
   }
 }
 
+/** The drop-down or right-click menu that is open now (classic Windows menus are windows of their own), or 0. */
+export function openMenu(): number {
+  if (!isWindows) return 0;
+  const a = w32();
+  const h = Number(a.FindWindowW('#32768', null));
+  return h && a.IsWindowVisible(h) ? h : 0;
+}
+
 /** Can this text be typed key by key on this keyboard layout (no AltGr, no characters it lacks)? */
 export function typeable(text: string): boolean {
   if (!isWindows) return false;

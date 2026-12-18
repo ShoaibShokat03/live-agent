@@ -87,6 +87,22 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
     return app.exit(failed ? 1 : 0);
   }
+  if (process.env.JARVIS_TEST_ONLY === 'task') {
+    // Any task, read from task.txt next to the log: what Gemma did, how long, and a picture after.
+    const task = fs.readFileSync(path.join(dir, 'task.txt'), 'utf8').trim();
+    while (!(await hudJs('window.__assistant?.().ready'))) await sleep(500);
+    await sleep(5000);
+    await hudJs('window.__turnLimit = 240000');
+    say(`TASK  ${task}`);
+    const r = await hudJs(`window.__ask(${JSON.stringify(task)})`).catch((e: any) => ({ text: String(e), tools: [], ms: 0 }));
+    say(`TOOLS ${JSON.stringify(r.tools)}`);
+    say(`SAID  ${r.text}`);
+    say(`TIME  ${(r.ms / 1000).toFixed(1)} s`);
+    await sleep(1500);
+    await shot('task.jpg');
+    say('\nALL PASSED');
+    return app.exit(0);
+  }
   if (process.env.JARVIS_TEST_ONLY === 'hand') {
     // Clicking by number from the screen map, and typing key by key.
     const { spawn: run, execSync } = await import('node:child_process');
