@@ -49,6 +49,45 @@ export async function readyList(hwnd: number, title: string): Promise<Element[] 
   return list && list.hwnd === hwnd && list.title === title && Date.now() - list.at < FRESH_MS ? list.els : null;
 }
 
+// ---------- the numbered map Gemma clicks from ----------
+/** What a person would click or type into; text labels and decoration are left out. */
+const ACTABLE = new Set(['Button', 'SplitButton', 'MenuItem', 'Hyperlink', 'TabItem', 'Edit', 'Document', 'ComboBox', 'ListItem', 'CheckBox', 'RadioButton', 'TreeItem', 'DataItem', 'Slider', 'Spinner']);
+const SHORT: Record<string, string> = { Button: 'button', SplitButton: 'button', MenuItem: 'menu', Hyperlink: 'link', TabItem: 'tab', Edit: 'box', Document: 'text area', ComboBox: 'dropdown', ListItem: 'item', CheckBox: 'checkbox', RadioButton: 'option', TreeItem: 'item', DataItem: 'item', Slider: 'slider', Spinner: 'number box' };
+/** Window chrome every app has; listing it only costs the model time. */
+const CHROME = /^(minimi[sz]e|maximi[sz]e|restore|close|system|application|more options|help)$/i;
+let mapped: { hwnd: number; els: Element[] } | null = null;
+
+/**
+ * A short numbered list of what can be clicked or typed into in the window in front, from the list
+ * read ahead of time. The model answers with a number and the mouse goes straight there.
+ */
+export async function screenMap(max = 32): Promise<string> {
+  if (!isWindows) return '';
+  const win = await resolveTarget('foreground').catch(() => null);
+  if (!win?.hwnd) return '';
+  const els = (await readyList(win.hwnd, win.title)) ?? (await scanElements(win.hwnd, 900, true, true).catch(() => [] as Element[]));
+  const seen = new Set<string>();
+  const pick = els
+    .filter((e) => e.en && e.w > 3 && e.h > 3 && ACTABLE.has(e.t) && (e.n.trim() || e.t === 'Edit' || e.t === 'Document') && !CHROME.test(e.n.trim()))
+    .filter((e) => {
+      const k = `${e.t}|${e.n}`;
+      return !seen.has(k) && !!seen.add(k);
+    })
+    .sort((a, b) => Number(/Edit|Document|ComboBox/.test(b.t)) - Number(/Edit|Document|ComboBox/.test(a.t)) || a.y - b.y || a.x - b.x)
+    .slice(0, max);
+  if (!pick.length) return '';
+  mapped = { hwnd: win.hwnd, els: pick };
+  const name = (e: Element) => (e.n.trim() ? `"${e.n.trim().slice(0, 32)}"` : '(no name)');
+  return `${win.title.slice(0, 50)}: ` + pick.map((e, i) => `[${i + 1}] ${SHORT[e.t] ?? e.t} ${name(e)}${(e as any).v ? ` = "${String((e as any).v).slice(0, 24)}"` : ''}`).join('; ');
+}
+
+/** An element from the last map, if that window is still the one in front. */
+export async function mappedElement(n: number): Promise<Element | null> {
+  const win = await resolveTarget('foreground').catch(() => null);
+  if (!mapped || !win || win.hwnd !== mapped.hwnd) return null;
+  return mapped.els[n - 1] ?? null;
+}
+
 // ---------- waiting for what was just opened ----------
 const OPENS = new Set(['open_app', 'open_url']);
 const NEEDS_WINDOW = new Set([...INPUT_TOOLS, 'read_screen', 'look_at_screen', 'guide_user', 'scan_ui']);

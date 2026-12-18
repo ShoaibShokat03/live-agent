@@ -9,10 +9,10 @@ import { guard } from '../guard';
 import { actOn } from '../native/uia';
 import { liveRect, scanElements, setElementText, type Element } from '../native/elements';
 import { ocrLines, readScreen } from '../native/ocr';
-import { paste } from '../native/paste';
+import { paste, typeOrPaste } from '../native/paste';
 import { chord, click, glide, isWindows, sleep } from '../native/win32';
 import { isOffline, locate } from '../vision';
-import { readyList, stillLoading } from '../on-screen';
+import { mappedElement, readyList, stillLoading } from '../on-screen';
 import { obj, type ToolContext, type ToolDef } from './registry';
 import { beforeClick } from './review';
 import { resolveTarget } from './ui';
@@ -47,7 +47,7 @@ export function nameScore(want: string, name: string): number {
   return hits === ww.length ? 66 : (hits / ww.length) * 50;
 }
 
-export interface Found { label: string; via: 'accessibility' | 'screen text' | 'vision'; x: number; y: number; w: number; h: number; el?: Element; others: number }
+export interface Found { label: string; via: 'accessibility' | 'screen text' | 'vision' | 'screen map'; x: number; y: number; w: number; h: number; el?: Element; others: number }
 
 const REGION: Record<string, string> = { taskbar: 'taskbar', 'start menu': 'taskbar', 'system tray': 'taskbar', desktop: 'desktop' };
 
@@ -172,7 +172,42 @@ async function clickFound(ctx: ToolContext, f: Found, button: 'left' | 'right', 
 const notFound = (t: string) => new Error(`"${t}" is not visible. Use read_screen to see what is there, scroll, or open the right window.`);
 const NTH = { type: 'integer', minimum: 1, default: 1, description: 'Which match, when several have the same name' } as const;
 
+/** A numbered item from the screen map: no search, the mouse goes straight to where it was seen. */
+async function fromMap(n: number): Promise<Found> {
+  const e = await mappedElement(n);
+  if (!e) throw new Error(`Number ${n} is not on the current screen list (the window changed). Use the name instead.`);
+  return { label: e.n || e.t, via: 'screen map', x: e.x, y: e.y, w: e.w, h: e.h, others: 0 };
+}
+
 export const smartTools: ToolDef[] = [
+  {
+    name: 'click_number',
+    description: 'Click an item by its [number] from the list of what is on screen: the mouse goes straight there, no searching.',
+    parameters: obj({ number: { type: 'integer', minimum: 1 }, action: { type: 'string', enum: ['click', 'double_click', 'right_click'], default: 'click' } }, ['number']),
+    async run({ number, action }, ctx) {
+      const f = await fromMap(Number(number));
+      await clickFound(ctx, f, action === 'right_click' ? 'right' : 'left', action === 'double_click' ? 2 : 1);
+      return { clicked: f.label, found_by: f.via };
+    },
+  },
+  {
+    name: 'type_number',
+    description: 'Click an input box by its [number] from the screen list and type into it like a person. submit=true presses Enter.',
+    parameters: obj({ number: { type: 'integer', minimum: 1 }, text: { type: 'string' }, submit: { type: 'boolean', default: false } }, ['number', 'text']),
+    async run({ number, text, submit }, ctx) {
+      const f = await fromMap(Number(number));
+      await clickFound(ctx, f, 'left', 1);
+      await sleep(100);
+      await chord('ctrl+a'); // replace what was in the box, as a person would
+      ctx.emit('fx', { type: 'type', text });
+      const how = await typeOrPaste(String(text));
+      if (submit) {
+        await sleep(60);
+        await chord('enter');
+      }
+      return { field: f.label, how, submitted: !!submit };
+    },
+  },
   {
     name: 'click_text',
     description:
@@ -200,7 +235,7 @@ export const smartTools: ToolDef[] = [
       else {
         await clickFound(ctx, f, 'left', 1);
         await sleep(120);
-        await paste(text);
+        via = await typeOrPaste(text);
       }
       ctx.emit('fx', { type: 'type', text });
       if (submit) {

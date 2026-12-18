@@ -217,6 +217,8 @@ const WRITE = /\b(write|type|likh(o|na|do|kar)?)\b|لکھ/i;
 /** Stop and cancel words: they end the background task too. */
 /** The user wants JARVIS to look at what is on the screen right now. */
 const LOOK = /\b(what('?s| is) (on|in) (my |the |this )?(screen|page|window)|what am i (looking at|doing|watching|seeing|reading)|what('?s| is) (this|that|happening|going on)|what (do|can) you see|look at (this|it|my screen|the screen)|see (this|my screen|the screen)|read (this|it|that|the screen|me this|it out)|describe (this|it|the screen|my screen)|explain (this|that|it)|summari[sz]e (this|it|the page)|which (app|window|page|video|song|site)|is (this|it) (correct|right|ok|okay))\b|\b(screen (pe|par|per)|dekho|dekh ?kar|kya chal raha|kya ho raha|ye kya|yeh kya|is page|parho|parh ?kar)\b|اسکرین|دیکھو|یہ کیا|کیا چل رہا/i;
+/** Operating what is on screen: then the numbered list of what can be clicked rides along. */
+const OPERATE = /\b(click|press|tap|select|choose|tick|check|uncheck|fill( in)?|type|write|enter|sign in|log ?in|submit|menu|button|tab|box|field|option|dropdown|link)\b|کلک|دبا|لکھ/i;
 /** A whole picture to paint, not one shape: Gemma composes it part by part. */
 const SCENE = /\b(draw|paint|sketch|bana[oa]?)\b.*\b(landscape|scene|scenery|picture|village|beach|garden|city|sunset|sunrise|nature|view|mountains?|farm|park|tasveer|manzar)\b/i;
 const SCENE_NOTE =
@@ -727,11 +729,12 @@ export class LocalClient implements AssistantClient {
     const look = watching && this.model.vision && LOOK.test(text) && !run.bg;
     const seen = watching && (aboutScreen || look || JUST.test(text)) ? await hud.screenNow().catch(() => '') : '';
     const picture = look ? (await hud.screenFrame(true).catch(() => null))?.data : undefined;
+    const map = OPERATE.test(text) && !run.bg ? await hud.screenMap().catch(() => '') : '';
     const front = !aboutScreen || seen ? undefined : (await hud.bootContext().catch(() => null))?.desktop.match(/In front: (.+?)\.(?: Popups|$)/)?.[1];
     for (const m of h) delete m.images; // old screenshots are only dead weight
     const known = await hud.memory.relevant(text).catch(() => [] as MemoryHit[]);
     if (!this.alive(run)) return;
-    h.push({ role: 'user', content: text + who + sofar + this.bgNote() + memoryNote(text, known) + (seen ? `\n(Live screen: ${seen})${picture ? '\n(The picture is the screen right now. Answer from what you see in it.)' : ''}` : front ? `\n(Window in front: ${front})` : FRESH.test(text) && !/\b(my|screen|window|file|battery)\b/i.test(text) ? '\n(This needs fresh information: call search_web first, then answer from its results.)' : !known.length && KNOWLEDGE.test(text) && !ABOUT_PC.test(text) ? '\n(Answer from your own knowledge, no tools.)' : '') + (SCENE.test(text) ? SCENE_NOTE : '') + this.todayNote(text) + (spoken && isUrdu(text) ? '\n(Heard by speech recognition: words may be misspelt.)' : '') + this.languageNote(text), ...(picture ? { images: [picture] } : {}) });
+    h.push({ role: 'user', content: text + who + sofar + this.bgNote() + memoryNote(text, known) + (seen ? `\n(Live screen: ${seen})${picture ? '\n(The picture is the screen right now. Answer from what you see in it.)' : ''}` : front ? `\n(Window in front: ${front})` : FRESH.test(text) && !/\b(my|screen|window|file|battery)\b/i.test(text) ? '\n(This needs fresh information: call search_web first, then answer from its results.)' : !known.length && KNOWLEDGE.test(text) && !ABOUT_PC.test(text) ? '\n(Answer from your own knowledge, no tools.)' : '') + (map ? `\n(Can be clicked or typed into now, by number with click or type_text: ${map})` : '') + (SCENE.test(text) ? SCENE_NOTE : '') + this.todayNote(text) + (spoken && isUrdu(text) ? '\n(Heard by speech recognition: words may be misspelt.)' : '') + this.languageNote(text), ...(picture ? { images: [picture] } : {}) });
     let lastCall = '';
     let repeats = 0;
     let acted = !!sofar;

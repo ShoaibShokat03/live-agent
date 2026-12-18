@@ -87,6 +87,29 @@ export async function offlineTest(win: BrowserWindow, ctx: ToolContext) {
     say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
     return app.exit(failed ? 1 : 0);
   }
+  if (process.env.JARVIS_TEST_ONLY === 'hand') {
+    // Clicking by number from the screen map, and typing key by key.
+    const { spawn: run, execSync } = await import('node:child_process');
+    const ask = (t: string) => hudJs(`window.__ask(${JSON.stringify(t)})`);
+    while (!(await hudJs('window.__assistant?.().ready'))) await sleep(500);
+    await sleep(5000);
+    const pad = run('notepad.exe');
+    await sleep(3000);
+    await hudJs('hud.readAhead()');
+    await sleep(1500);
+    const map = await hudJs('hud.screenMap()');
+    ok('a numbered map of the window', /\[1\]/.test(map) && /format/i.test(map), map.slice(0, 300));
+    const c = await ask('Click the Format menu.');
+    ok('clicks by number', c.tools.includes('click_number') || c.tools.includes('click_text'), { ms: c.ms, tools: c.tools, said: c.text });
+    await hudJs(`hud.execTool('press_keys',{keys:'escape'})`);
+    await sleep(800);
+    const t0 = Date.now();
+    const typed = await hudJs(`hud.execTool('type_text',{text:'Hello from JARVIS, typed key by key.'})`);
+    ok('types like a person', typed?.ok && typed.result?.how === 'typed', { ms: Date.now() - t0, result: typed?.result });
+    try { execSync(`taskkill /f /pid ${pad.pid}`); } catch {}
+    say(failed ? `\n${failed} FAILED` : '\nALL PASSED');
+    return app.exit(failed ? 1 : 0);
+  }
   if (process.env.JARVIS_TEST_ONLY === 'apps') {
     // Gemma operates real apps; each result is checked in the app itself, not taken from what it says.
     const { execSync } = await import('node:child_process');

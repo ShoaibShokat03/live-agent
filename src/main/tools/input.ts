@@ -1,4 +1,4 @@
-import { paste } from '../native/paste';
+import { paste, typeOrPaste } from '../native/paste';
 import { toPhysical } from '../coords';
 import { chord, click, cursorPos, focusWindow, glide, isWindows, keyDown, keyUp, listWindows, mouseDown, mouseUp, rawChord, setCursor, sleep, vk, wheel, type Button } from '../native/win32';
 import { isMac, osa } from '../native/mac';
@@ -104,11 +104,11 @@ export const inputTools: ToolDef[] = [
     ),
     async run({ text, press_enter }, ctx) {
       await ensureAppForeground();
-      await paste(text);
+      ctx.emit('fx', { type: 'type', text });
+      const how = await typeOrPaste(text);
       await sleep(80);
       if (press_enter) await chord('enter');
-      ctx.emit('fx', { type: 'type', text });
-      return { typed: text.length };
+      return { typed: text.length, how };
     },
   },
   {

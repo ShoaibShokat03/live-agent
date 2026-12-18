@@ -8,7 +8,7 @@ export type Block = '' | 'takeover' | 'stop';
 /** Tools that drive the real mouse or keyboard. */
 export const INPUT_TOOLS = new Set([
   'mouse_move', 'mouse_click', 'mouse_drag', 'mouse_scroll', 'type_text', 'press_keys',
-  'click_element', 'set_element_text', 'locate_on_screen', 'click_text', 'type_into',
+  'click_element', 'set_element_text', 'locate_on_screen', 'click_text', 'type_into', 'click_number', 'type_number',
 ]);
 
 const IN_FLIGHT_PX = 25; // drift during a glide that can only come from the user's hand

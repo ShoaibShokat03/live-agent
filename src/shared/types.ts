@@ -208,6 +208,8 @@ export interface HudBridge {
   screenFrame(force?: boolean): Promise<(ToolImage & { width: number; height: number }) | null>;
   /** What is on the screen now and what happened just before ('' when not watching). */
   screenNow(): Promise<string>;
+  /** Numbered list of what can be clicked or typed into in the window in front ('' if none). */
+  screenMap(): Promise<string>;
   /** Stores AI-generated HTML in the main process and returns its sandboxed visual:// URL. */
   putVisual(id: string, html: string): Promise<string>;
   /** Window-local rects [x, y, w, h] of clickable HUD elements; everything else is click-through. */

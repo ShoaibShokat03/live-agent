@@ -32,6 +32,7 @@ function bind() {
     GetCursorPos: user32.func('bool __stdcall GetCursorPos(_Out_ POINT *p)'),
     mouse_event: user32.func('void __stdcall mouse_event(uint32_t flags, uint32_t dx, uint32_t dy, int32_t data, uintptr_t extra)'),
     keybd_event: user32.func('void __stdcall keybd_event(uint8_t vk, uint8_t scan, uint32_t flags, uintptr_t extra)'),
+    VkKeyScanW: user32.func('int16_t __stdcall VkKeyScanW(uint16_t ch)'),
     EnumWindows: user32.func('bool __stdcall EnumWindows(EnumWindowsProc *cb, intptr_t lParam)'),
     GetWindowTextW: user32.func('int __stdcall GetWindowTextW(intptr_t hwnd, void *buf, int max)'),
     GetWindowTextLengthW: user32.func('int __stdcall GetWindowTextLengthW(intptr_t hwnd)'),
@@ -107,17 +108,54 @@ export const setPace = (speed: string) => (pace = ({ slow: 4, normal: 1, fast: 0
  * Eased cursor glide — fast (~120ms) but visible, like a human hand. If the user's own hand moves
  * the mouse meanwhile, the glide stops and control goes back to them (see guard.ts).
  */
-export async function glide(x: number, y: number, ms = 120) {
+export async function glide(x: number, y: number, ms?: number) {
   guard.check();
   const from = cursorPos();
-  const steps = Math.max(1, Math.round((ms * pace) / 10));
+  const dist = Math.hypot(x - from.x, y - from.y);
+  // Without a set time it moves like a hand: quick over short distances, a little longer far away,
+  // along a slight curve. With one (drawing, dragging) it goes exactly straight.
+  const human = ms === undefined;
+  const dur = (human ? Math.min(240, 60 + dist * 0.15) : ms) * pace;
+  const tick = human ? 8 : 10;
+  const steps = Math.max(1, Math.round(dur / tick));
+  const bend = human && dist > 40 ? dist * 0.07 * (Math.random() < 0.5 ? -1 : 1) : 0;
+  const cx = (from.x + x) / 2 + (bend * -(y - from.y)) / (dist || 1), cy = (from.y + y) / 2 + (bend * (x - from.x)) / (dist || 1);
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
     if (i > 1) guard.checkGlide(cursorPos());
-    setCursor(from.x + (x - from.x) * e, from.y + (y - from.y) * e);
+    const px = (1 - e) * (1 - e) * from.x + 2 * (1 - e) * e * cx + e * e * x;
+    const py = (1 - e) * (1 - e) * from.y + 2 * (1 - e) * e * cy + e * e * y;
+    setCursor(i === steps ? x : px, i === steps ? y : py);
     guard.moved(cursorPos());
-    if (i < steps) await sleep(10);
+    if (i < steps) await sleep(tick);
+  }
+}
+
+/** Can this text be typed key by key on this keyboard layout (no AltGr, no characters it lacks)? */
+export function typeable(text: string): boolean {
+  if (!isWindows) return false;
+  for (const ch of text) {
+    if (ch === '\n' || ch === '\t') continue;
+    const r = w32().VkKeyScanW(ch.charCodeAt(0));
+    if (r === -1 || ch.length > 1 || (r >> 8) & 6) return false;
+  }
+  return true;
+}
+
+/** Type like a fast typist: real key presses, a few milliseconds apart. Call typeable() first. */
+export async function typeKeys(text: string, ms = 9) {
+  const a = w32();
+  let n = 0;
+  for (const ch of text) {
+    if (n++ % 8 === 0) guard.check(); // the user can still take over mid-word
+    const r = ch === '\n' ? 0x0d : ch === '\t' ? 0x09 : a.VkKeyScanW(ch.charCodeAt(0));
+    const code = r & 0xff, shift = ch !== '\n' && ch !== '\t' && (r >> 8) & 1;
+    if (shift) a.keybd_event(0x10, 0, 0, 0);
+    a.keybd_event(code, 0, 0, 0);
+    a.keybd_event(code, 0, 0x0002, 0);
+    if (shift) a.keybd_event(0x10, 0, 0x0002, 0);
+    await sleep(ms + (Math.random() * ms) / 2);
   }
 }
 

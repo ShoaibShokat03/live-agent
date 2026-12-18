@@ -27,7 +27,7 @@ import { connectMcp, disconnectMcp, mcpFile, mcpStatus } from './mcp';
 import { closeBrowser } from './browser';
 import { desktopSummary, recentActivity, startDesktopWatch } from './desktop-watch';
 import { addTurn, recentTurns } from './history';
-import { readAhead } from './on-screen';
+import { readAhead, screenMap } from './on-screen';
 import { onScreen } from './tools/smart';
 import { installCrashLogging, log, logDir, readLogs } from './logger';
 import { uia } from './native/uia';
@@ -417,6 +417,7 @@ ipcMain.handle('voice:prepare', async (_e, lang: string, gender: string) => void
   // Unchanged frames are skipped (resent every 5 s), which saves tokens and bandwidth.
   let sent: Buffer | null = null, sentAt = 0;
   ipcMain.handle('screen:now', () => screenNow());
+  ipcMain.handle('screen:map', () => screenMap().catch(() => ''));
   ipcMain.handle('screen:frame', (_e, force?: boolean) => {
     const now = snapshot();
     if (!force && now && sent && Date.now() - sentAt < 5000 && difference(now, sent) < 0.002) return null;

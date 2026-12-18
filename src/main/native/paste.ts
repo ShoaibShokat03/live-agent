@@ -1,5 +1,15 @@
 import { clipboard } from 'electron';
-import { chord } from './win32';
+import { chord, typeable, typeKeys } from './win32';
+
+/** Short text is typed key by key like a person (works where pasting is blocked); long or Urdu text is pasted. */
+export async function typeOrPaste(text: string): Promise<'typed' | 'pasted'> {
+  if (text.length <= 120 && typeable(text)) {
+    await typeKeys(text);
+    return 'typed';
+  }
+  await paste(text);
+  return 'pasted';
+}
 
 let users: string | null = null; // what the user had copied, until it is put back
 let timer: ReturnType<typeof setTimeout> | undefined;
