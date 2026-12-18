@@ -73,7 +73,7 @@
           ]
         }
       ],
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "executableName": "JARVIS",
       "files": [
         "!node_modules/onnxruntime-node/bin/napi-v*/darwin/**",
